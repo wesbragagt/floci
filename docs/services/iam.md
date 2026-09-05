@@ -476,6 +476,26 @@ AWS_ACCESS_KEY_ID=$AKID AWS_SECRET_ACCESS_KEY=$SECRET \
   aws s3 ls
 ```
 
+### Strict web identity issuers
+
+Same opt-in shape as `enforcement-enabled`, for a different check. By default
+`sts:AssumeRoleWithWebIdentity` accepts a JWT whose issuer resolves to no verification key: it
+mints credentials with the placeholder subject `web-identity-subject` and **skips trust-policy
+evaluation entirely**, so any role can be assumed with any such token.
+
+```bash
+FLOCI_SERVICES_IAM_WEB_IDENTITY_STRICT_ISSUER=true
+```
+
+With it on, that token is rejected with `InvalidIdentityToken` (HTTP 400), matching real AWS. A
+token Floci can verify follows the usual path (signature, `iss`, `aud`, validity window, trust
+policy). A token that is not a JWT at all stays accepted either way: it carries no `iss` to
+adjudicate.
+
+Turn it on together with
+[`FLOCI_SERVICES_EKS_OIDC_ISSUER_JWKS_FETCH`](eks.md#verifying-tokens-signed-outside-floci) when
+tokens come from a Kubernetes cluster outside Floci, or every one of them is denied.
+
 ## Service Control Policies (SCPs)
 
 When `FLOCI_SERVICES_IAM_ENFORCEMENT_ENABLED=true` and
@@ -557,6 +577,7 @@ Three deviations to be aware of:
 |---|---|---|
 | `FLOCI_SERVICES_IAM_ENABLED` | `true` | Enable or disable the service |
 | `FLOCI_SERVICES_IAM_ENFORCEMENT_ENABLED` | `false` | Enforce IAM policies on all inbound requests |
+| `FLOCI_SERVICES_IAM_WEB_IDENTITY_STRICT_ISSUER` | `false` | Reject an `AssumeRoleWithWebIdentity` JWT whose issuer resolves to no verification key |
 | `FLOCI_SERVICES_IAM_SEED_DEPLOYER_PRINCIPAL` | `false` | Seed the optional `floci-deployer` user and `floci` / `floci` access key |
 | `FLOCI_SERVICES_IAM_ACCOUNT_ALIAS` | _(unset)_ | Seed an account alias at startup; unset means the account has no alias |
 

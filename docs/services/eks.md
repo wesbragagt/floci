@@ -250,7 +250,7 @@ When `sts:AssumeRoleWithWebIdentity` receives a token whose `iss` names an issue
 
 The response then carries the token's real claims in `SubjectFromWebIdentityToken`, `Provider`, and `Audience`. Failures return `InvalidIdentityToken` (400) for a bad token or `AccessDenied` (403) when the trust policy does not permit the subject.
 
-A token whose issuer Floci does not host is treated as opaque and accepted, since Floci cannot adjudicate a third-party provider. Validation is therefore automatic for Floci-issued tokens and requires no configuration flag.
+Validation of a Floci-issued token is automatic and requires no configuration flag. A token whose issuer resolves to no key is accepted unvalidated by default, or denied when [`FLOCI_SERVICES_IAM_WEB_IDENTITY_STRICT_ISSUER`](iam.md#strict-web-identity-issuers) is on.
 
 ### Pointing IRSA at an external issuer
 
@@ -270,7 +270,7 @@ Set `FLOCI_SERVICES_EKS_OIDC_ISSUER_JWKS_FETCH=true` and STS resolves such an is
 
 An issuer URL has to be `https://` to be usable as an IAM OIDC provider, so a locally published issuer usually carries a self-signed certificate. Point `FLOCI_SERVICES_EKS_OIDC_ISSUER_JWKS_CA_FILE` at that certificate (PEM, mounted into the Floci container) and the fetch trusts it. Unset, the JDK's default trust store applies and a self-signed issuer fails the TLS handshake, leaving the key unresolved.
 
-Pair it with `FLOCI_SERVICES_EKS_OIDC_ISSUER_URL` so cluster records and trust policies name the external issuer in the first place.
+Pair it with `FLOCI_SERVICES_EKS_OIDC_ISSUER_URL` so cluster records and trust policies name the external issuer in the first place, and with [`FLOCI_SERVICES_IAM_WEB_IDENTITY_STRICT_ISSUER`](iam.md#strict-web-identity-issuers) so a token that still fails to resolve is denied rather than accepted unvalidated.
 
 ### OIDC discovery endpoints
 

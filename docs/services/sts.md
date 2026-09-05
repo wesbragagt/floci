@@ -53,7 +53,7 @@ When the token's `iss` names a known Floci issuer, all of the following are enfo
 
 The response carries the token's real claims in `SubjectFromWebIdentityToken`, `Provider`, and `Audience`. A bad token returns `InvalidIdentityToken` (400); a trust policy that does not permit the subject returns `AccessDenied` (403).
 
-Tokens from an issuer Floci does not host are treated as opaque and accepted, since Floci cannot verify a third-party provider's signature. See [EKS](eks.md) for the full IRSA walkthrough and the token-minting endpoint.
+A token whose issuer resolves to no verification key is accepted unvalidated by default, with the placeholder subject `web-identity-subject` and no trust-policy evaluation. Set [`FLOCI_SERVICES_IAM_WEB_IDENTITY_STRICT_ISSUER=true`](iam.md#strict-web-identity-issuers) to reject it with `InvalidIdentityToken` instead; a token that is not a JWT stays accepted either way. See [EKS](eks.md) for the full IRSA walkthrough and the token-minting endpoint.
 
 ## Examples
 

@@ -199,9 +199,10 @@ public class StsQueryHandler {
         String callerAccountId = regionResolver.getAccountId();
         String accountId = AwsArnUtils.accountOrDefault(roleArn, callerAccountId);
 
-        // Only tokens naming an issuer Floci itself hosts (an EKS cluster's IRSA OIDC provider) are
-        // verifiable, so only those are enforced. An opaque or third-party token keeps the historical
-        // permissive behaviour rather than failing a workflow Floci cannot adjudicate.
+        // Only tokens whose issuer resolves to a verification key are enforced. An issuer that does
+        // not resolve is rejected when services.iam.web-identity-strict-issuer is on, and otherwise
+        // keeps the historical permissive behaviour rather than failing a workflow Floci cannot
+        // adjudicate. A token that is not a JWT at all stays permissive either way.
         WebIdentityOutcome outcome = verifyWebIdentityToken(webIdentityToken, roleName, accountId, roleArn);
         if (outcome.denial() != null) {
             return outcome.denial();
@@ -244,7 +245,8 @@ public class StsQueryHandler {
 
     /**
      * The result of inspecting a web identity token: at most one field is non-null. Both null means
-     * the issuer is unknown to Floci, so the token is treated as opaque and accepted.
+     * the token could not be adjudicated (it is not a JWT, or its issuer resolves to no key while
+     * strict issuer checking is off), so it is treated as opaque and accepted.
      */
     private record WebIdentityOutcome(VerifiedWebIdentity verified, Response denial) {
 
@@ -263,8 +265,10 @@ public class StsQueryHandler {
 
     /**
      * Inspects {@code token} and decides whether it may assume {@code roleArn}. Returns an outcome
-     * carrying the verified claims, a denial response, or neither when the token's issuer is not one
-     * Floci hosts (preserving the historical permissive behaviour for third-party providers).
+     * carrying the verified claims, a denial response, or neither when the token cannot be
+     * adjudicated: it is not a JWT, or its issuer resolves to no verification key and
+     * {@code services.iam.web-identity-strict-issuer} is off (the historical permissive behaviour
+     * for third-party providers). With the flag on, an unresolvable issuer is a denial.
      */
     private WebIdentityOutcome verifyWebIdentityToken(String token, String roleName, String roleAccountId,
                                                       String roleArn) {
@@ -277,6 +281,13 @@ public class StsQueryHandler {
         Optional<RSAPublicKey> key = oidcIssuerKeys.findVerificationKey(
                 issuer.get(), tokenVerifier.peekKeyId(token).orElse(null));
         if (key.isEmpty()) {
+            if (config.services().iam().webIdentityStrictIssuer()) {
+                LOG.debugv("Rejecting web identity token for role {0}: no verification key for "
+                        + "issuer {1}", roleArn, issuer.get());
+                return WebIdentityOutcome.deny(AwsQueryResponse.error("InvalidIdentityToken",
+                        "No OpenIDConnect provider found in your account for " + issuer.get(),
+                        AwsNamespaces.STS, 400));
+            }
             return WebIdentityOutcome.unverifiable();
         }
 

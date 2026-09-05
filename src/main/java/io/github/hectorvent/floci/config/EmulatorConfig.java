@@ -1080,6 +1080,18 @@ public interface EmulatorConfig {
         boolean seedDeployerPrincipal();
 
         /**
+         * When true, {@code sts:AssumeRoleWithWebIdentity} rejects a JWT whose issuer resolves to
+         * no verification key with {@code InvalidIdentityToken}, instead of minting credentials for
+         * it unverified and skipping trust-policy evaluation.
+         *
+         * <p>Off by default, matching {@link #enforcementEnabled}: turning it on is what makes web
+         * identity a real check rather than a shape check. A token that does not parse as a JWT
+         * stays permissive either way — it carries no {@code iss} to adjudicate.
+         */
+        @WithDefault("false")
+        boolean webIdentityStrictIssuer();
+
+        /**
          * Alias to seed for the default account at startup, so callers that read the account
          * alias find one without creating it first. Unset means the account has no alias, which
          * is the AWS default.

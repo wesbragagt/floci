@@ -295,6 +295,9 @@ floci:
       enabled: true
       enforcement-enabled: false
       seed-deployer-principal: false
+      web-identity-strict-issuer: false  # when true, AssumeRoleWithWebIdentity rejects a JWT whose
+                                         # issuer resolves to no verification key instead of
+                                         # accepting it unverified
       # account-alias: ""  # When set, seeds the account alias at startup so callers can read one
                            # without creating it first. Unset means the account has no alias,
                            # matching AWS. Example: FLOCI_SERVICES_IAM_ACCOUNT_ALIAS=my-account
