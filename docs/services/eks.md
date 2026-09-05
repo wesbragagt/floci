@@ -115,6 +115,7 @@ back (for example Docker is unavailable), the cluster is marked `FAILED` instead
 | `FLOCI_SERVICES_EKS_ENDPOINT_MODE` | `host` | `describe-cluster` endpoint: `host` (`localhost:<hostPort>`) or `network` (container DNS) |
 | `FLOCI_SERVICES_EKS_IAM_AUTH_WEBHOOK` | `true` | Wire a token-auth webhook into k3s so `aws eks get-token` works |
 | `FLOCI_SERVICES_EKS_ECR_REGISTRY_MIRROR` | `true` | Inject a containerd `registries.yaml` so pods can pull images pushed to [Floci ECR](ecr.md) |
+| `FLOCI_SERVICES_EKS_OIDC_ISSUER_URL` | *(unset)* | Use this IRSA OIDC issuer for every cluster instead of the synthetic `https://oidc.eks.<region>.amazonaws.com/id/<id>` one. See [Pointing IRSA at an external issuer](#pointing-irsa-at-an-external-issuer) |
 
 ### Pulling images from Floci ECR
 
@@ -248,6 +249,16 @@ When `sts:AssumeRoleWithWebIdentity` receives a token whose `iss` names an issue
 The response then carries the token's real claims in `SubjectFromWebIdentityToken`, `Provider`, and `Audience`. Failures return `InvalidIdentityToken` (400) for a bad token or `AccessDenied` (403) when the trust policy does not permit the subject.
 
 A token whose issuer Floci does not host is treated as opaque and accepted, since Floci cannot adjudicate a third-party provider. Validation is therefore automatic for Floci-issued tokens and requires no configuration flag.
+
+### Pointing IRSA at an external issuer
+
+Set `FLOCI_SERVICES_EKS_OIDC_ISSUER_URL` to make every cluster report that issuer in `describe-cluster` and mint tokens under it. This is how a real Kubernetes cluster (for example a kind cluster whose service-account issuer is published outside Floci) can present tokens whose `iss` Floci recognises.
+
+The override applies to clusters that already exist: at startup each persisted cluster is retargeted at the configured issuer and its signing key is regenerated. Consequences worth knowing before setting it:
+
+- tokens minted under the previous issuer no longer verify
+- IAM trust policies and `CreateOpenIDConnectProvider` records written against the previous issuer have to be recreated; Floci does not rewrite IAM records
+- the cluster's discovery document reports the configured issuer while still advertising Floci's own `jwks_uri`, an issuer/JWKS mismatch that nothing in the IRSA path dereferences
 
 ### OIDC discovery endpoints
 

@@ -497,6 +497,11 @@ floci:
       iam-auth-webhook: true       # validate `aws eks get-token` SigV4 tokens through a k3s webhook
       ecr-registry-mirror: true    # inject a registries.yaml so pods can pull images pushed to Floci ECR
       disable-cni: false           # start k3s without its bundled flannel/kube-proxy so a real CNI (e.g. Cilium) can take over
+      # oidc-issuer-url: ""       # When set, every cluster uses this IRSA OIDC issuer instead of the
+                                  # synthetic https://oidc.eks.<region>.amazonaws.com/id/<id> one, and
+                                  # existing clusters are retargeted at startup (their signing keys
+                                  # rotate, so previously minted tokens stop verifying).
+                                  # Example: FLOCI_SERVICES_EKS_OIDC_ISSUER_URL=https://oidc.example.test
     mwaa:
       enabled: true
       mock: false

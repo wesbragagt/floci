@@ -37,6 +37,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -165,10 +166,29 @@ public class EksService implements TagHandler, ResourceProvider {
     }
 
     /**
+     * The IRSA OIDC issuer URL a new cluster gets: the configured
+     * {@code services.eks.oidc-issuer-url} when set, otherwise a fresh synthetic AWS-shaped one.
+     * Configuring it points every cluster at an issuer whose JWKS lives outside Floci, so tokens
+     * that issuer signs are the ones STS can verify.
+     */
+    private String resolveIssuerUrl(String region) {
+        return configuredIssuerUrl().orElseGet(() -> oidcService.newIssuerUrl(region));
+    }
+
+    private Optional<String> configuredIssuerUrl() {
+        return config.services().eks().oidcIssuerUrl().filter(url -> !url.isBlank());
+    }
+
+    /**
      * Gives clusters persisted before IRSA support an OIDC issuer and signing key. Without this,
      * a cluster restored from {@code eks-clusters.json} would report no
      * {@code identity.oidc.issuer}, and token minting and the JWKS routes would fail for it until
      * it was recreated.
+     *
+     * <p>A configured {@code services.eks.oidc-issuer-url} also retargets clusters that already
+     * have an issuer, so the override applies to a restored store and not only to new clusters.
+     * {@code ensureKeyForAccount} regenerates the signing key whenever the stored issuer differs,
+     * so keys follow the issuer automatically.
      */
     private void backfillOidcIdentities() {
         for (AccountAwareStorageBackend.AccountEntry<Cluster> entry : allClusterEntries()) {
@@ -182,18 +202,21 @@ public class EksService implements TagHandler, ResourceProvider {
                 cluster.setAccountId(accountId);
             }
 
-            if (cluster.getIdentity() != null && cluster.getIdentity().getOidc() != null
-                    && cluster.getIdentity().getOidc().getIssuer() != null) {
-                oidcService.ensureKeyForAccount(accountId, cluster.getName(),
-                        cluster.getIdentity().getOidc().getIssuer());
+            String storedIssuer = cluster.getIdentity() != null && cluster.getIdentity().getOidc() != null
+                    ? cluster.getIdentity().getOidc().getIssuer()
+                    : null;
+            String issuer = storedIssuer != null
+                    ? configuredIssuerUrl().orElse(storedIssuer)
+                    : resolveIssuerUrl(config.defaultRegion());
+            if (issuer.equals(storedIssuer)) {
+                oidcService.ensureKeyForAccount(accountId, cluster.getName(), issuer);
                 continue;
             }
-            String issuer = oidcService.newIssuerUrl(config.defaultRegion());
             cluster.setIdentity(new ClusterIdentity(new OidcIdentity(issuer)));
             oidcService.ensureKeyForAccount(accountId, cluster.getName(), issuer);
             putClusterForAccount(accountId, cluster);
-            LOG.infov("Backfilled IRSA OIDC issuer for existing EKS cluster {0} in account {1}",
-                    cluster.getName(), accountId);
+            LOG.infov("Set IRSA OIDC issuer {0} on existing EKS cluster {1} in account {2}",
+                    issuer, cluster.getName(), accountId);
         }
     }
 
@@ -254,7 +277,7 @@ public class EksService implements TagHandler, ResourceProvider {
         cluster.setPlatformVersion("eks.1");
         cluster.setCertificateAuthority(new CertificateAuthority(""));
 
-        String issuer = oidcService.newIssuerUrl(region);
+        String issuer = resolveIssuerUrl(region);
         cluster.setIdentity(new ClusterIdentity(new OidcIdentity(issuer)));
         oidcService.ensureKey(name, issuer);
 

@@ -75,11 +75,16 @@ class EksServiceTest {
     }
 
     private EmulatorConfig testConfig(boolean mock) {
+        return testConfig(mock, null);
+    }
+
+    private EmulatorConfig testConfig(boolean mock, String oidcIssuerUrl) {
         EmulatorConfig.EksServiceConfig eksConfig = proxy(EmulatorConfig.EksServiceConfig.class,
                 (proxy, method, args) -> switch (method.getName()) {
                     case "enabled" -> true;
                     case "mock" -> mock;
                     case "apiServerBasePort" -> 6500;
+                    case "oidcIssuerUrl" -> Optional.ofNullable(oidcIssuerUrl);
                     default -> defaultValue(method);
                 });
         EmulatorConfig.ServicesConfig servicesConfig = proxy(EmulatorConfig.ServicesConfig.class,
@@ -209,6 +214,55 @@ class EksServiceTest {
         assertNotNull(cluster.getIdentity().getOidc());
         assertTrue(cluster.getIdentity().getOidc().getIssuer()
                 .matches("https://oidc\\.eks\\.us-east-1\\.amazonaws\\.com/id/[A-F0-9]{32}"));
+    }
+
+    @Test
+    void createClusterUsesTheConfiguredOidcIssuerUrl() {
+        // With services.eks.oidc-issuer-url set, the cluster reports that issuer instead of a
+        // synthetic one, and its signing key is filed under it so STS can resolve it.
+        String configured = "https://oidc.kind.test/cluster";
+        StorageBackend<String, Cluster> clusterStore = new InMemoryStorage<>();
+        StorageBackend<String, ClusterOidcKey> keyStore = new InMemoryStorage<>();
+        EksOidcService oidcService = new EksOidcService(
+                fixedStorageFactory(keyStore), new ObjectMapper());
+        EksService service = new EksService(fixedStorageFactory(clusterStore),
+                testConfig(true, configured), new RegionResolver("us-east-1", "000000000000"),
+                null, null, oidcService);
+
+        CreateClusterRequest req = new CreateClusterRequest();
+        req.setName("configured-issuer-cluster");
+        req.setRoleArn("arn:aws:iam::000000000000:role/eks-role");
+
+        assertEquals(configured, service.createCluster(req).getIdentity().getOidc().getIssuer());
+        assertTrue(oidcService.findVerificationKey(configured).isPresent());
+    }
+
+    @Test
+    void initRetargetsPersistedClustersAtTheConfiguredOidcIssuerUrl() {
+        // The override has to reach clusters that already exist, or a restored store keeps minting
+        // tokens under the old issuer and nothing outside Floci can sign for it.
+        String oldIssuer = "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF0123456789ABCDEF0123456789";
+        String configured = "https://oidc.kind.test/cluster";
+        StorageBackend<String, Cluster> clusterStore = new InMemoryStorage<>();
+        StorageBackend<String, ClusterOidcKey> keyStore = new InMemoryStorage<>();
+
+        Cluster existing = new Cluster();
+        existing.setName("existing-cluster");
+        existing.setIdentity(new ClusterIdentity(new OidcIdentity(oldIssuer)));
+        clusterStore.put("existing-cluster", existing);
+
+        EksOidcService oidcService = new EksOidcService(
+                fixedStorageFactory(keyStore), new ObjectMapper());
+        EksService restarted = new EksService(fixedStorageFactory(clusterStore),
+                testConfig(true, configured), new RegionResolver("us-east-1", "000000000000"),
+                null, null, oidcService);
+        restarted.init();
+
+        assertEquals(configured,
+                restarted.describeCluster("existing-cluster").getIdentity().getOidc().getIssuer());
+        // The key rotated with the issuer: the old issuer resolves to nothing.
+        assertTrue(oidcService.findVerificationKey(configured).isPresent());
+        assertTrue(oidcService.findVerificationKey(oldIssuer).isEmpty());
     }
 
     @Test

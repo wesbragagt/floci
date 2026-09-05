@@ -2292,6 +2292,19 @@ public interface EmulatorConfig {
          */
         @WithDefault("false")
         boolean disableCni();
+
+        /**
+         * IRSA OIDC issuer URL to use for every cluster, replacing the synthetic
+         * {@code https://oidc.eks.<region>.amazonaws.com/id/<id>} one. Set this to the issuer of a
+         * real Kubernetes cluster (e.g. a kind cluster's service-account issuer) so tokens that
+         * cluster's kubelet projects name an issuer Floci recognises.
+         *
+         * <p>Unset (the default) keeps the synthetic per-cluster issuer. Changing it retargets
+         * existing clusters at startup and rotates their signing keys, so tokens minted under the
+         * previous issuer stop verifying and IAM trust policies and OIDC provider records written
+         * against it have to be recreated.
+         */
+        Optional<String> oidcIssuerUrl();
     }
 
     /**
