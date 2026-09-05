@@ -105,7 +105,7 @@ public class BackupService {
     // ── Plan ───────────────────────────────────────────────────────────────────
 
     public BackupPlan createBackupPlan(String planName, List<BackupRule> rules,
-                                       String creatorRequestId, String region) {
+                                       String creatorRequestId, Map<String, String> tags, String region) {
         String planId = UUID.randomUUID().toString();
         BackupPlan plan = new BackupPlan();
         plan.setBackupPlanId(planId);
@@ -115,6 +115,7 @@ public class BackupService {
         plan.setVersionId(shortId());
         assignRuleIds(rules);
         plan.setRules(rules);
+        plan.setTags(tags);
         planStore.put(planId, plan);
         return plan;
     }
@@ -372,13 +373,17 @@ public class BackupService {
         if (vault.isPresent()) {
             return vault.get().getTags();
         }
-        Optional<BackupPlan> plan = planStore.scan(k -> true).stream()
-                .filter(p -> arn.equals(p.getBackupPlanArn()))
-                .findFirst();
+        Optional<BackupPlan> plan = findPlanByArn(arn);
         if (plan.isPresent()) {
-            return new HashMap<>();
+            return plan.get().getTags();
         }
         throw new AwsException("ResourceNotFoundException", "Resource not found: " + arn, 404);
+    }
+
+    private Optional<BackupPlan> findPlanByArn(String arn) {
+        return planStore.scan(k -> true).stream()
+                .filter(p -> arn.equals(p.getBackupPlanArn()))
+                .findFirst();
     }
 
     private void applyTags(String arn, Map<String, String> newTags) {
@@ -389,6 +394,13 @@ public class BackupService {
             BackupVault vault = vaultOpt.get();
             vault.getTags().putAll(newTags);
             vaultStore.put(vaultKey(vault), vault);
+            return;
+        }
+        Optional<BackupPlan> planOpt = findPlanByArn(arn);
+        if (planOpt.isPresent()) {
+            BackupPlan plan = planOpt.get();
+            plan.getTags().putAll(newTags);
+            planStore.put(plan.getBackupPlanId(), plan);
             return;
         }
         throw new AwsException("ResourceNotFoundException", "Resource not found: " + arn, 404);
@@ -402,6 +414,13 @@ public class BackupService {
             BackupVault vault = vaultOpt.get();
             tagKeys.forEach(vault.getTags()::remove);
             vaultStore.put(vaultKey(vault), vault);
+            return;
+        }
+        Optional<BackupPlan> planOpt = findPlanByArn(arn);
+        if (planOpt.isPresent()) {
+            BackupPlan plan = planOpt.get();
+            tagKeys.forEach(plan.getTags()::remove);
+            planStore.put(plan.getBackupPlanId(), plan);
             return;
         }
         throw new AwsException("ResourceNotFoundException", "Resource not found: " + arn, 404);

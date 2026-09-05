@@ -129,7 +129,8 @@ class BackupIntegrationTest {
                       "StartWindowMinutes": 60,
                       "CompletionWindowMinutes": 120
                     }]
-                  }
+                  },
+                  "BackupPlanTags": {"env": "test"}
                 }
                 """.formatted(VAULT_NAME))
         .when()
@@ -489,6 +490,82 @@ class BackupIntegrationTest {
             .statusCode(200)
             .body("Tags.team", nullValue())
             .body("Tags.env", equalTo("test"));
+    }
+
+    @Test
+    @Order(63)
+    void listTagsForPlanReturnsCreationTags() {
+        String planArn = given()
+            .header("Authorization", AUTH)
+        .when()
+            .get("/backup/plans/" + planId + "/")
+        .then()
+            .extract().path("BackupPlanArn");
+
+        given()
+            .header("Authorization", AUTH)
+        .when()
+            .get("/tags/" + planArn)
+        .then()
+            .statusCode(200)
+            .body("Tags.env", equalTo("test"));
+    }
+
+    @Test
+    @Order(64)
+    void tagAndUntagBackupPlan() {
+        String planArn = given()
+            .header("Authorization", AUTH)
+        .when()
+            .get("/backup/plans/" + planId + "/")
+        .then()
+            .extract().path("BackupPlanArn");
+
+        given()
+            .header("Authorization", AUTH)
+            .contentType("application/json")
+            .body("{\"Tags\":{\"team\":\"platform\"}}")
+        .when()
+            .post("/tags/" + planArn)
+        .then()
+            .statusCode(204);
+
+        given()
+            .header("Authorization", AUTH)
+        .when()
+            .get("/tags/" + planArn)
+        .then()
+            .statusCode(200)
+            .body("Tags.env", equalTo("test"))
+            .body("Tags.team", equalTo("platform"));
+
+        given()
+            .header("Authorization", AUTH)
+            .contentType("application/json")
+            .body("{\"TagKeyList\":[\"team\"]}")
+        .when()
+            .post("/untag/" + planArn)
+        .then()
+            .statusCode(204);
+
+        given()
+            .header("Authorization", AUTH)
+        .when()
+            .get("/tags/" + planArn)
+        .then()
+            .statusCode(200)
+            .body("Tags.team", nullValue())
+            .body("Tags.env", equalTo("test"));
+
+        // GetBackupPlan does not return tags on AWS either.
+        given()
+            .header("Authorization", AUTH)
+        .when()
+            .get("/backup/plans/" + planId + "/")
+        .then()
+            .statusCode(200)
+            .body("Tags", nullValue())
+            .body("BackupPlan.Tags", nullValue());
     }
 
     // ── Supported Resource Types ───────────────────────────────────────────────

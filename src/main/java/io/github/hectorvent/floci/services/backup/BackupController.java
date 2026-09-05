@@ -122,8 +122,9 @@ public class BackupController {
         String planName = planNode.path("BackupPlanName").asText();
         List<BackupRule> rules = readRules(planNode.path("Rules"));
         String creatorRequestId = textOrNull(req, "CreatorRequestId");
+        Map<String, String> tags = readStringMap(req, "BackupPlanTags");
 
-        BackupPlan plan = service.createBackupPlan(planName, rules, creatorRequestId, region);
+        BackupPlan plan = service.createBackupPlan(planName, rules, creatorRequestId, tags, region);
 
         ObjectNode out = objectMapper.createObjectNode();
         out.put("BackupPlanId", plan.getBackupPlanId());

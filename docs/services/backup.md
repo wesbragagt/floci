@@ -99,6 +99,9 @@ Actual backup is simulated — no data is read from or written to the referenced
 - **DeleteBackupVault** returns `InvalidRequestException` (400) if the vault contains recovery points.
 - **DeleteBackupPlan** returns `InvalidRequestException` (400) if the plan has active selections.
 - **CreateBackupVault** returns `AlreadyExistsException` (400) on duplicate vault names within the same region.
+- **Tagging** (`ListTags`, `TagResource`, `UntagResource`) resolves backup vault and backup plan ARNs.
+  `BackupPlanTags` given to `CreateBackupPlan` are stored and returned by `ListTags`; as on AWS,
+  `GetBackupPlan` does not return them.
 
 ## Configuration
 
