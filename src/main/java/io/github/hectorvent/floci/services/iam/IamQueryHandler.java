@@ -113,6 +113,7 @@ public class IamQueryHandler {
             case "UntagRole" -> handleUntagRole(params);
             case "TagInstanceProfile" -> handleTagInstanceProfile(params);
             case "UntagInstanceProfile" -> handleUntagInstanceProfile(params);
+            case "ListInstanceProfileTags" -> handleListInstanceProfileTags(params);
             case "ListRoleTags" -> handleListRoleTags(params);
 
             // Managed Policies
@@ -1087,7 +1088,7 @@ public class IamQueryHandler {
 
     private Response handleCreateInstanceProfile(MultivaluedMap<String, String> params) {
         InstanceProfile profile = iamService.createInstanceProfile(
-                getParam(params, "InstanceProfileName"), getParam(params, "Path"));
+                getParam(params, "InstanceProfileName"), getParam(params, "Path"), extractTags(params));
         String result = new XmlBuilder().start("InstanceProfile").raw(instanceProfileXml(profile)).end("InstanceProfile").build();
         return Response.ok(AwsQueryResponse.envelope("CreateInstanceProfile", AwsNamespaces.IAM, result)).build();
     }
@@ -1308,7 +1309,7 @@ public class IamQueryHandler {
                 xml.start("member").raw(roleXml(role, false)).end("member");
             } catch (AwsException ignored) {}
         }
-        return xml.end("Roles").build();
+        return xml.end("Roles").raw(tagsElement(p.getTags())).build();
     }
 
     private String attachedPoliciesXml(List<IamPolicy> policyList) {
@@ -1453,5 +1454,12 @@ public class IamQueryHandler {
     private Response handleUntagInstanceProfile(MultivaluedMap<String, String> params) {
         iamService.untagInstanceProfile(getParam(params, "InstanceProfileName"), extractTagKeys(params));
         return Response.ok(AwsQueryResponse.envelopeNoResult("UntagInstanceProfile", AwsNamespaces.IAM)).build();
+    }
+
+    private Response handleListInstanceProfileTags(MultivaluedMap<String, String> params) {
+        Map<String, String> tags = iamService.listInstanceProfileTags(getParam(params, "InstanceProfileName"));
+        String result = new XmlBuilder().start("Tags").raw(tagsXml(tags)).end("Tags")
+                .elem("IsTruncated", false).build();
+        return Response.ok(AwsQueryResponse.envelope("ListInstanceProfileTags", AwsNamespaces.IAM, result)).build();
     }
 }

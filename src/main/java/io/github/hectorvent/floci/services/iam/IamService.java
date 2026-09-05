@@ -1401,6 +1401,15 @@ public class IamService implements SessionAccountLookup, ResourceProvider {
     // =========================================================================
 
     public InstanceProfile createInstanceProfile(String instanceProfileName, String path) {
+        return createInstanceProfile(instanceProfileName, path, Map.of());
+    }
+
+    public InstanceProfile createInstanceProfile(String instanceProfileName, String path, Map<String, String> tags) {
+        if (tags != null && tags.size() > MAX_TAGS_PER_INSTANCE_PROFILE) {
+            throw new AwsException("ValidationError",
+                    "Value at 'tags' failed to satisfy constraint: Member must have length "
+                            + "less than or equal to " + MAX_TAGS_PER_INSTANCE_PROFILE, 400);
+        }
         if (instanceProfiles.get(instanceProfileName).isPresent()) {
             throw new AwsException("EntityAlreadyExists",
                     "Instance profile " + instanceProfileName + " already exists.", 409);
@@ -1409,6 +1418,7 @@ public class IamService implements SessionAccountLookup, ResourceProvider {
         String normalizedPath = normalizePath(path);
         String arn = iamArn("instance-profile", normalizedPath, instanceProfileName);
         InstanceProfile profile = new InstanceProfile(profileId, instanceProfileName, normalizedPath, arn);
+        profile.setTags(tags);
         instanceProfiles.put(instanceProfileName, profile);
         LOG.infov("Created instance profile: {0}", instanceProfileName);
         return profile;
@@ -2419,6 +2429,11 @@ public class IamService implements SessionAccountLookup, ResourceProvider {
         }
         profile.getTags().putAll(newTags == null ? Map.of() : newTags);
         instanceProfiles.put(instanceProfileName, profile);
+    }
+
+    public Map<String, String> listInstanceProfileTags(String instanceProfileName) {
+        validateIamResourceName(instanceProfileName, "InstanceProfileName");
+        return getInstanceProfile(instanceProfileName).getTags();
     }
 
     public void untagInstanceProfile(String instanceProfileName, List<String> tagKeys) {

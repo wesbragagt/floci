@@ -131,13 +131,16 @@ type.
 
 | Action | Description |
 |--------|-------------|
-| CreateInstanceProfile | Creates an IAM instance profile. |
-| GetInstanceProfile | Returns an instance profile and its roles. |
+| CreateInstanceProfile | Creates an IAM instance profile, storing any `Tags` given. |
+| GetInstanceProfile | Returns an instance profile, its roles and its tags. |
 | DeleteInstanceProfile | Deletes an instance profile from the local IAM store. |
 | ListInstanceProfiles | Lists IAM instance profiles. |
 | AddRoleToInstanceProfile | Adds a role to an instance profile. |
 | RemoveRoleFromInstanceProfile | Removes a role from an instance profile. |
 | ListInstanceProfilesForRole | Lists instance profiles associated with a role. |
+| TagInstanceProfile | Adds tags to an instance profile. |
+| UntagInstanceProfile | Removes tags from an instance profile. |
+| ListInstanceProfileTags | Lists tags stored for an instance profile. |
 
 ### Access Keys
 

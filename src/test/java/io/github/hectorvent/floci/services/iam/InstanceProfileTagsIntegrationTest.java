@@ -34,6 +34,97 @@ class InstanceProfileTagsIntegrationTest {
     }
 
     @Test
+    void createInstanceProfilePersistsTagsAndGetReturnsThem() {
+        String profile = "create-tags-" + UUID.randomUUID().toString().substring(0, 8);
+
+        given()
+            .contentType("application/x-www-form-urlencoded")
+            .formParam("Action", "CreateInstanceProfile")
+            .formParam("InstanceProfileName", profile)
+            .formParam("Tags.member.1.Key", "team")
+            .formParam("Tags.member.1.Value", "platform")
+            .header("Authorization", auth(ACCOUNT, "iam"))
+        .when().post("/")
+        .then().statusCode(200)
+            .body(containsString("<Tags><member><Key>team</Key><Value>platform</Value></member></Tags>"));
+
+        given()
+            .contentType("application/x-www-form-urlencoded")
+            .formParam("Action", "GetInstanceProfile")
+            .formParam("InstanceProfileName", profile)
+            .header("Authorization", auth(ACCOUNT, "iam"))
+        .when().post("/")
+        .then().statusCode(200)
+            .body(containsString("<Tags><member><Key>team</Key><Value>platform</Value></member></Tags>"));
+    }
+
+    @Test
+    void listInstanceProfileTagsReflectsTagAndUntag() {
+        String profile = "list-tags-" + UUID.randomUUID().toString().substring(0, 8);
+        createProfile(profile);
+
+        given()
+            .contentType("application/x-www-form-urlencoded")
+            .formParam("Action", "ListInstanceProfileTags")
+            .formParam("InstanceProfileName", profile)
+            .header("Authorization", auth(ACCOUNT, "iam"))
+        .when().post("/")
+        .then().statusCode(200)
+            .body(containsString("ListInstanceProfileTagsResult"))
+            .body(containsString("<IsTruncated>false</IsTruncated>"))
+            .body(org.hamcrest.Matchers.not(containsString("<member>")));
+
+        given()
+            .contentType("application/x-www-form-urlencoded")
+            .formParam("Action", "TagInstanceProfile")
+            .formParam("InstanceProfileName", profile)
+            .formParam("Tags.member.1.Key", "team")
+            .formParam("Tags.member.1.Value", "platform")
+            .header("Authorization", auth(ACCOUNT, "iam"))
+        .when().post("/")
+        .then().statusCode(200);
+
+        given()
+            .contentType("application/x-www-form-urlencoded")
+            .formParam("Action", "ListInstanceProfileTags")
+            .formParam("InstanceProfileName", profile)
+            .header("Authorization", auth(ACCOUNT, "iam"))
+        .when().post("/")
+        .then().statusCode(200)
+            .body(containsString("<Key>team</Key><Value>platform</Value>"));
+
+        given()
+            .contentType("application/x-www-form-urlencoded")
+            .formParam("Action", "UntagInstanceProfile")
+            .formParam("InstanceProfileName", profile)
+            .formParam("TagKeys.member.1", "team")
+            .header("Authorization", auth(ACCOUNT, "iam"))
+        .when().post("/")
+        .then().statusCode(200);
+
+        given()
+            .contentType("application/x-www-form-urlencoded")
+            .formParam("Action", "ListInstanceProfileTags")
+            .formParam("InstanceProfileName", profile)
+            .header("Authorization", auth(ACCOUNT, "iam"))
+        .when().post("/")
+        .then().statusCode(200)
+            .body(org.hamcrest.Matchers.not(containsString("team")));
+    }
+
+    @Test
+    void listInstanceProfileTagsNonexistentProfileReturnsNoSuchEntity() {
+        given()
+            .contentType("application/x-www-form-urlencoded")
+            .formParam("Action", "ListInstanceProfileTags")
+            .formParam("InstanceProfileName", "no-such-" + UUID.randomUUID().toString().substring(0, 8))
+            .header("Authorization", auth(ACCOUNT, "iam"))
+        .when().post("/")
+        .then().statusCode(404)
+            .body(containsString("NoSuchEntity"));
+    }
+
+    @Test
     void tagInstanceProfileReturns200() {
         String profile = "tag-test-" + UUID.randomUUID().toString().substring(0, 8);
         createProfile(profile);
