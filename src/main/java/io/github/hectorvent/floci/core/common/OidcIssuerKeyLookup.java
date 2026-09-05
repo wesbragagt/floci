@@ -21,4 +21,17 @@ public interface OidcIssuerKeyLookup {
      * resource known to Floci issues tokens under that issuer URL.
      */
     Optional<RSAPublicKey> findVerificationKey(String issuer);
+
+    /**
+     * Returns the RSA public key {@code issuer} uses for the token whose header names {@code kid},
+     * or {@link Optional#empty()} when no such key is known. {@code kid} may be null when the token
+     * header carries none.
+     *
+     * <p>Defaults to the single-argument lookup, which is enough for an implementation whose issuer
+     * has exactly one key. An implementation serving a multi-key issuer (a published JWK set)
+     * overrides this.
+     */
+    default Optional<RSAPublicKey> findVerificationKey(String issuer, String kid) {
+        return findVerificationKey(issuer);
+    }
 }

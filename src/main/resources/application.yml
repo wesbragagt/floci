@@ -502,6 +502,11 @@ floci:
                                   # existing clusters are retargeted at startup (their signing keys
                                   # rotate, so previously minted tokens stop verifying).
                                   # Example: FLOCI_SERVICES_EKS_OIDC_ISSUER_URL=https://oidc.example.test
+      oidc-issuer-jwks-fetch: false  # when true, STS resolves an issuer Floci does not host by
+                                     # fetching its published JWK set over HTTP
+      # oidc-issuer-jwks-ca-file: ""  # PEM certificate to trust when fetching that issuer over
+                                      # HTTPS (self-signed or private CA). Unset uses the JDK
+                                      # default trust store.
     mwaa:
       enabled: true
       mock: false

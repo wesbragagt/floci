@@ -2305,6 +2305,29 @@ public interface EmulatorConfig {
          * against it have to be recreated.
          */
         Optional<String> oidcIssuerUrl();
+
+        /**
+         * When true, {@code sts:AssumeRoleWithWebIdentity} resolves an issuer Floci does not host
+         * by fetching that issuer's {@code /.well-known/openid-configuration} and JWK set over
+         * HTTP, so a token signed outside Floci can be verified. Floci's own cluster keys are
+         * always tried first and no fetch happens for them.
+         *
+         * <p>Off by default: it turns an in-process lookup into a network call, and an issuer that
+         * is unreachable from Floci would add latency to every such call.
+         */
+        @WithDefault("false")
+        boolean oidcIssuerJwksFetch();
+
+        /**
+         * PEM file holding the certificate (or certificates) to trust when fetching an issuer's
+         * discovery and JWKS documents over HTTPS. Needed when the issuer is served with a
+         * self-signed or private-CA certificate, which is the usual case for an issuer published
+         * beside Floci in a local network — IAM rejects a non-HTTPS issuer URL, so plain HTTP is
+         * not an alternative.
+         *
+         * <p>Unset uses the JDK's default trust store.
+         */
+        Optional<String> oidcIssuerJwksCaFile();
     }
 
     /**

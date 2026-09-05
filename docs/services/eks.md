@@ -116,6 +116,8 @@ back (for example Docker is unavailable), the cluster is marked `FAILED` instead
 | `FLOCI_SERVICES_EKS_IAM_AUTH_WEBHOOK` | `true` | Wire a token-auth webhook into k3s so `aws eks get-token` works |
 | `FLOCI_SERVICES_EKS_ECR_REGISTRY_MIRROR` | `true` | Inject a containerd `registries.yaml` so pods can pull images pushed to [Floci ECR](ecr.md) |
 | `FLOCI_SERVICES_EKS_OIDC_ISSUER_URL` | *(unset)* | Use this IRSA OIDC issuer for every cluster instead of the synthetic `https://oidc.eks.<region>.amazonaws.com/id/<id>` one. See [Pointing IRSA at an external issuer](#pointing-irsa-at-an-external-issuer) |
+| `FLOCI_SERVICES_EKS_OIDC_ISSUER_JWKS_FETCH` | `false` | Let STS resolve an issuer Floci does not host by fetching its published JWK set over HTTP |
+| `FLOCI_SERVICES_EKS_OIDC_ISSUER_JWKS_CA_FILE` | *(unset)* | PEM certificate to trust when fetching that issuer over HTTPS (self-signed or private CA) |
 
 ### Pulling images from Floci ECR
 
@@ -259,6 +261,16 @@ The override applies to clusters that already exist: at startup each persisted c
 - tokens minted under the previous issuer no longer verify
 - IAM trust policies and `CreateOpenIDConnectProvider` records written against the previous issuer have to be recreated; Floci does not rewrite IAM records
 - the cluster's discovery document reports the configured issuer while still advertising Floci's own `jwks_uri`, an issuer/JWKS mismatch that nothing in the IRSA path dereferences
+
+### Verifying tokens signed outside Floci
+
+By default STS resolves a token's signing key from Floci's own cluster keys only, so a token signed by an external issuer is unverifiable and takes the permissive path.
+
+Set `FLOCI_SERVICES_EKS_OIDC_ISSUER_JWKS_FETCH=true` and STS resolves such an issuer the way real AWS does: fetch `<issuer>/.well-known/openid-configuration`, follow `jwks_uri`, and select the JWK whose `kid` matches the token header. Floci's own keys are still tried first, so tokens Floci minted cost no network call. JWK sets are cached for 10 minutes, with one refetch when the requested `kid` is missing (key rotation). A fetch that fails for any reason leaves the key unresolved rather than erroring.
+
+An issuer URL has to be `https://` to be usable as an IAM OIDC provider, so a locally published issuer usually carries a self-signed certificate. Point `FLOCI_SERVICES_EKS_OIDC_ISSUER_JWKS_CA_FILE` at that certificate (PEM, mounted into the Floci container) and the fetch trusts it. Unset, the JDK's default trust store applies and a self-signed issuer fails the TLS handshake, leaving the key unresolved.
+
+Pair it with `FLOCI_SERVICES_EKS_OIDC_ISSUER_URL` so cluster records and trust policies name the external issuer in the first place.
 
 ### OIDC discovery endpoints
 

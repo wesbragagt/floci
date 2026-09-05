@@ -119,6 +119,25 @@ class WebIdentityTokenVerifierTest {
     }
 
     @Test
+    void peeksKeyIdWithoutVerifying() {
+        String token = mint("my-namespace", "my-service-account", null, null);
+        String kid = oidcService.findKeyByCluster(CLUSTER).orElseThrow().getKeyId();
+
+        assertEquals(kid, verifier.peekKeyId(token).orElseThrow());
+    }
+
+    @Test
+    void peekKeyIdReturnsEmptyWhenTheHeaderNamesNoKey() {
+        String header = base64Url("{\"alg\":\"RS256\",\"typ\":\"JWT\"}");
+        String payload = base64Url("{\"iss\":\"" + ISSUER + "\"}");
+
+        assertTrue(verifier.peekKeyId(header + "." + payload + ".sig").isEmpty());
+        assertTrue(verifier.peekKeyId("dummy-token").isEmpty());
+        assertTrue(verifier.peekKeyId(null).isEmpty());
+        assertTrue(verifier.peekKeyId("").isEmpty());
+    }
+
+    @Test
     void rejectsTamperedPayload() {
         String token = mint("my-namespace", "my-service-account", null, null);
         String[] parts = token.split("\\.", -1);

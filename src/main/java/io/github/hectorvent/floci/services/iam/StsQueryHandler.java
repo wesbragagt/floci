@@ -272,7 +272,10 @@ public class StsQueryHandler {
         if (issuer.isEmpty()) {
             return WebIdentityOutcome.unverifiable();
         }
-        Optional<RSAPublicKey> key = oidcIssuerKeys.findVerificationKey(issuer.get());
+        // The kid comes from the unverified header only to choose a candidate key; the signature
+        // check below is what decides whether that choice was legitimate.
+        Optional<RSAPublicKey> key = oidcIssuerKeys.findVerificationKey(
+                issuer.get(), tokenVerifier.peekKeyId(token).orElse(null));
         if (key.isEmpty()) {
             return WebIdentityOutcome.unverifiable();
         }

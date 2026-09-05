@@ -63,6 +63,16 @@ public class WebIdentityTokenVerifier {
     }
 
     /**
+     * Reads the {@code kid} claim from the token header without verifying the signature, so a
+     * caller resolving the key from a published JWK set can ask for the right one. Returns empty
+     * when the token is not a parseable JWT or its header names no key.
+     */
+    public Optional<String> peekKeyId(String token) {
+        return parseHeader(token).map(header -> header.path("kid").asText(null))
+                .filter(kid -> kid != null && !kid.isBlank());
+    }
+
+    /**
      * Fully verifies {@code token}: RS256 signature against {@code publicKey}, {@code iss} equal to
      * {@code expectedIssuer}, {@code aud} containing {@code requiredAudience}, and {@code exp}/
      * {@code nbf} within {@link #CLOCK_SKEW_SECONDS}.
@@ -173,6 +183,16 @@ public class WebIdentityTokenVerifier {
         // that names a Floci issuer as opaque, skipping validation entirely.
         String[] parts = token.split("\\.", -1);
         return parts.length == 3 ? decodeJson(parts[1]) : Optional.empty();
+    }
+
+    private Optional<JsonNode> parseHeader(String token) {
+        if (token == null || token.isBlank()) {
+            return Optional.empty();
+        }
+        // Limit -1 for the same reason as parseClaims(): an unsigned "header.payload." token must
+        // still be seen as three parts.
+        String[] parts = token.split("\\.", -1);
+        return parts.length == 3 ? decodeJson(parts[0]) : Optional.empty();
     }
 
     private Optional<JsonNode> decodeJson(String base64UrlSegment) {
