@@ -20,11 +20,13 @@ import java.util.Base64;
 import java.util.List;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -89,6 +91,82 @@ class KmsIntegrationTest {
             .statusCode(200)
             .body("KeyMetadata.Description", equalTo("new description"))
             .body("KeyMetadata.EncryptionAlgorithms", equalTo(List.of("SYMMETRIC_DEFAULT")));
+    }
+
+    @Test
+    void createKeyPersistsMultiRegionAndDescribeKeyReportsPrimaryConfiguration() {
+        var created = given()
+            .header("X-Amz-Target", "TrentService.CreateKey")
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "Description": "multi-region key",
+                    "MultiRegion": true
+                }
+                """)
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200)
+            .body("KeyMetadata.KeyId", startsWith("mrk-"))
+            .body("KeyMetadata.MultiRegion", equalTo(true))
+            .body("KeyMetadata.MultiRegionConfiguration.MultiRegionKeyType", equalTo("PRIMARY"))
+            .extract().jsonPath();
+
+        String keyId = created.getString("KeyMetadata.KeyId");
+        String arn = created.getString("KeyMetadata.Arn");
+
+        given()
+            .header("X-Amz-Target", "TrentService.DescribeKey")
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "KeyId": "%s"
+                }
+                """.formatted(keyId))
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200)
+            .body("KeyMetadata.MultiRegion", equalTo(true))
+            .body("KeyMetadata.MultiRegionConfiguration.MultiRegionKeyType", equalTo("PRIMARY"))
+            .body("KeyMetadata.MultiRegionConfiguration.PrimaryKey.Arn", equalTo(arn))
+            .body("KeyMetadata.MultiRegionConfiguration.PrimaryKey.Region", equalTo("us-east-1"))
+            .body("KeyMetadata.MultiRegionConfiguration.ReplicaKeys", empty());
+    }
+
+    @Test
+    void describeKeyReportsMultiRegionFalseForSingleRegionKey() {
+        String keyId = given()
+            .header("X-Amz-Target", "TrentService.CreateKey")
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "Description": "single-region key"
+                }
+                """)
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200)
+            .body("KeyMetadata.MultiRegion", equalTo(false))
+            .body("KeyMetadata.MultiRegionConfiguration", nullValue())
+            .extract().jsonPath().getString("KeyMetadata.KeyId");
+
+        given()
+            .header("X-Amz-Target", "TrentService.DescribeKey")
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "KeyId": "%s"
+                }
+                """.formatted(keyId))
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200)
+            .body("KeyMetadata.MultiRegion", equalTo(false))
+            .body("KeyMetadata.MultiRegionConfiguration", nullValue());
     }
 
     @Test

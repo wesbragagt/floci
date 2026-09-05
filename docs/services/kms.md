@@ -152,3 +152,5 @@ aws kms generate-data-key \
   --endpoint-url $AWS_ENDPOINT_URL
 ```
 `CreateKey` also accepts a reserved creation-time tag key, `floci:override-id`, when tests need a deterministic `KeyId`. Floci uses the tag value as the created key id, strips the reserved tag from stored resource tags, and rejects attempts to add `floci:*` tags later via `TagResource`.
+
+`CreateKey` persists `MultiRegion`. A multi-Region key gets an `mrk-` prefixed `KeyId`, and `CreateKey`/`DescribeKey` report `MultiRegion: true` with a `MultiRegionConfiguration` of type `PRIMARY` and no replica keys (`ReplicateKey` is not supported). Single-Region keys report `MultiRegion: false`.

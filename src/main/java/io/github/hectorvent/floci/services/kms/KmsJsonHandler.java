@@ -96,7 +96,8 @@ public class KmsJsonHandler {
         request.path("Tags").forEach(t -> tags.put(t.path("TagKey").asText(), t.path("TagValue").asText()));
         rejectUnknownReservedTags(tags,"TagException");
         String origin = request.path("Origin").asText(null);
-        KmsKey key = service.createKey(description, keyUsage, keySpec, policy, tags, origin, region);
+        boolean multiRegion = request.path("MultiRegion").asBoolean(false);
+        KmsKey key = service.createKey(description, keyUsage, keySpec, policy, tags, origin, multiRegion, region);
         ObjectNode response = objectMapper.createObjectNode();
         response.set("KeyMetadata", addKeyMetadata(key));
         return Response.ok(response).build();
@@ -682,6 +683,16 @@ public class KmsJsonHandler {
         keyMetadata.put("CustomerMasterKeySpec", k.getKeySpec().name());
         keyMetadata.put("KeySpec", k.getKeySpec().name());
         addAlgorithms(k, keyMetadata);
+        keyMetadata.put("MultiRegion", k.isMultiRegion());
+        if (k.isMultiRegion()) {
+            // Floci has no replica support, so every multi-Region key is a primary with no replicas.
+            ObjectNode multiRegionConfiguration = keyMetadata.putObject("MultiRegionConfiguration");
+            multiRegionConfiguration.put("MultiRegionKeyType", "PRIMARY");
+            ObjectNode primaryKey = multiRegionConfiguration.putObject("PrimaryKey");
+            primaryKey.put("Arn", k.getArn());
+            primaryKey.put("Region", k.getArn().split(":")[3]);
+            multiRegionConfiguration.putArray("ReplicaKeys");
+        }
         if (k.getDeletionDate() > 0) {
             keyMetadata.put("DeletionDate", k.getDeletionDate());
         }

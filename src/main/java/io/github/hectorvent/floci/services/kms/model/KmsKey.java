@@ -30,6 +30,7 @@ public class KmsKey {
     private String privateKeyEncoded;
     private String publicKeyEncoded;
     private int onDemandRotationCount;
+    private boolean multiRegion;
 
     public KmsKey() {
         this.creationDate = Instant.now().getEpochSecond();
@@ -96,4 +97,7 @@ public class KmsKey {
 
     public int getOnDemandRotationCount() { return onDemandRotationCount; }
     public void setOnDemandRotationCount(int onDemandRotationCount) { this.onDemandRotationCount = onDemandRotationCount; }
+
+    public boolean isMultiRegion() { return multiRegion; }
+    public void setMultiRegion(boolean multiRegion) { this.multiRegion = multiRegion; }
 }

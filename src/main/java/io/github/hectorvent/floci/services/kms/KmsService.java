@@ -163,7 +163,12 @@ public class KmsService implements ResourceProvider {
 
     public KmsKey createKey(String description, String keyUsage, String keySpec, String policy,
                             Map<String, String> tags, String origin, String region) {
-        String keyId = resolveKeyId(tags);
+        return createKey(description, keyUsage, keySpec, policy, tags, origin, false, region);
+    }
+
+    public KmsKey createKey(String description, String keyUsage, String keySpec, String policy,
+                            Map<String, String> tags, String origin, boolean multiRegion, String region) {
+        String keyId = resolveKeyId(tags, multiRegion);
         if (keyStore.get(region + "::" + keyId).isPresent()) {
             throw new AwsException("AlreadyExistsException", "Key already exists", 400);
         }
@@ -184,6 +189,7 @@ public class KmsService implements ResourceProvider {
         key.setKeyUsage(effectiveUsage);
         key.setKeySpec(effectiveSpec);
         key.setPolicy(policy != null ? policy : buildDefaultKeyPolicy());
+        key.setMultiRegion(multiRegion);
         key.getTags().putAll(ReservedTags.stripReservedTags(tags));
         key.setOrigin(resolveOrigin(origin, effectiveSpec));
 
@@ -200,10 +206,13 @@ public class KmsService implements ResourceProvider {
         return key;
     }
 
-    private String resolveKeyId(Map<String, String> tags) {
+    private String resolveKeyId(Map<String, String> tags, boolean multiRegion) {
         String overrideId = ReservedTags.extractOverrideKeyId(tags);
         if (overrideId == null) {
-            return UUID.randomUUID().toString();
+            // AWS prefixes multi-Region key IDs with "mrk-" and uses 32 hex characters.
+            return multiRegion
+                    ? "mrk-" + UUID.randomUUID().toString().replace("-", "")
+                    : UUID.randomUUID().toString();
         }
 
         String normalized = overrideId.trim();
