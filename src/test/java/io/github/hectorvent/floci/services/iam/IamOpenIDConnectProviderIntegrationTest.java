@@ -55,7 +55,7 @@ class IamOpenIDConnectProviderIntegrationTest {
 
     @Test
     @Order(2)
-    void getReturnsTheUrlWithoutItsScheme() {
+    void getReturnsTheUrlWithItsScheme() {
         given()
             .formParam("Action", "GetOpenIDConnectProvider")
             .formParam("OpenIDConnectProviderArn", providerArn)
@@ -64,7 +64,8 @@ class IamOpenIDConnectProviderIntegrationTest {
             .post("/")
         .then()
             .statusCode(200)
-            .body("GetOpenIDConnectProviderResponse.GetOpenIDConnectProviderResult.Url", equalTo(OIDC_HOST))
+            // AWS returns the full URL here; only the ARN suffix drops the scheme.
+            .body("GetOpenIDConnectProviderResponse.GetOpenIDConnectProviderResult.Url", equalTo(OIDC_URL))
             .body("GetOpenIDConnectProviderResponse.GetOpenIDConnectProviderResult.ClientIDList.member",
                     equalTo("sts.amazonaws.com"))
             .body("GetOpenIDConnectProviderResponse.GetOpenIDConnectProviderResult.ThumbprintList.member",

@@ -345,12 +345,12 @@ public class IamQueryHandler {
         return Response.ok(AwsQueryResponse.envelope("CreateOpenIDConnectProvider", AwsNamespaces.IAM, xml.build())).build();
     }
 
-    // The response carries no ARN: AWS echoes back the scheme-less Url, and the caller already
-    // knows the ARN it asked for.
+    // The response carries no ARN: the caller already knows the ARN it asked for. Url comes back
+    // with its https:// scheme, as AWS returns it; only the ARN suffix is scheme-less.
     private Response handleGetOpenIDConnectProvider(MultivaluedMap<String, String> params) {
         OpenIDConnectProvider provider =
                 iamService.getOpenIDConnectProvider(getParam(params, "OpenIDConnectProviderArn"));
-        var xml = new XmlBuilder().elem("Url", provider.getUrl());
+        var xml = new XmlBuilder().elem("Url", "https://" + provider.getUrl());
         xml.start("ClientIDList");
         for (String clientId : provider.getClientIdList()) {
             xml.elem("member", clientId);

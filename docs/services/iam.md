@@ -222,7 +222,7 @@ A provider is identified by its URL, so the ARN is derived from it rather than f
 id: `https://oidc.eks.eu-central-1.amazonaws.com/id/EXAMPLE` becomes
 `arn:aws:iam::<account>:oidc-provider/oidc.eks.eu-central-1.amazonaws.com/id/EXAMPLE`. Creating
 the same URL twice returns `EntityAlreadyExists`. As on AWS, `GetOpenIDConnectProvider` reports
-the URL **without** its scheme.
+`Url` **with** its `https://` scheme; only the ARN suffix is scheme-less.
 
 The URL must begin with `https://` and is at most 255 characters. It is not normalized, matching
 AWS: a trailing slash or a difference in case produces a separate provider rather than a
