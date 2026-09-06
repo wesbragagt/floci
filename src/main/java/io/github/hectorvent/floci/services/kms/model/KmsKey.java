@@ -31,6 +31,7 @@ public class KmsKey {
     private String publicKeyEncoded;
     private int onDemandRotationCount;
     private boolean multiRegion;
+    private String primaryKeyArn;
 
     public KmsKey() {
         this.creationDate = Instant.now().getEpochSecond();
@@ -100,4 +101,8 @@ public class KmsKey {
 
     public boolean isMultiRegion() { return multiRegion; }
     public void setMultiRegion(boolean multiRegion) { this.multiRegion = multiRegion; }
+
+    /** ARN of the multi-Region primary this key replicates, or null when this key is the primary. */
+    public String getPrimaryKeyArn() { return primaryKeyArn; }
+    public void setPrimaryKeyArn(String primaryKeyArn) { this.primaryKeyArn = primaryKeyArn; }
 }

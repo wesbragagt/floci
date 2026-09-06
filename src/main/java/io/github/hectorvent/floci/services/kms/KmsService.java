@@ -206,6 +206,105 @@ public class KmsService implements ResourceProvider {
         return key;
     }
 
+    /**
+     * Creates a replica of a multi-Region primary key in {@code replicaRegion}. The replica keeps
+     * the primary's {@code mrk-} key id and key material and gets its own Region's ARN, so a
+     * ciphertext produced under the primary decrypts under the replica.
+     *
+     * <p>{@code requestRegion} is the Region the call was signed for. The aws provider sends
+     * ReplicateKey to the replica Region's endpoint and names the primary by ARN, so the primary is
+     * looked up in its ARN's Region rather than in the request's.
+     */
+    public KmsKey replicateKey(String keyIdOrArn, String replicaRegion, String description,
+                               String policy, Map<String, String> tags, String requestRegion) {
+        if (replicaRegion == null || replicaRegion.isBlank()) {
+            throw new AwsException("ValidationException",
+                    "The request must contain the parameter ReplicaRegion.", 400);
+        }
+        KmsKey primary = resolveKey(keyIdOrArn, arnRegionOr(keyIdOrArn, requestRegion));
+        if (!primary.isMultiRegion() || primary.getPrimaryKeyArn() != null) {
+            throw new AwsException("UnsupportedOperationException",
+                    "Key " + primary.getKeyId() + " is not a multi-Region primary key.", 400);
+        }
+
+        String storeKey = replicaRegion + "::" + primary.getKeyId();
+        synchronized (this) {
+            if (keyStore.get(storeKey).isPresent()) {
+                throw new AwsException("AlreadyExistsException",
+                        "A multi-Region replica of key " + primary.getKeyId()
+                                + " already exists in " + replicaRegion + ".", 400);
+            }
+            KmsKey replica = new KmsKey();
+            replica.setKeyId(primary.getKeyId());
+            replica.setArn(regionResolver.buildArn("kms", replicaRegion, "key/" + primary.getKeyId()));
+            replica.setDescription(description != null ? description : primary.getDescription());
+            replica.setKeyUsage(primary.getKeyUsage());
+            replica.setKeySpec(primary.getKeySpec());
+            replica.setPolicy(policy != null ? policy : primary.getPolicy());
+            replica.setMultiRegion(true);
+            replica.setPrimaryKeyArn(primary.getArn());
+            // Shared key material is what makes a replica interchangeable with its primary.
+            replica.setPrivateKeyEncoded(primary.getPrivateKeyEncoded());
+            replica.setPublicKeyEncoded(primary.getPublicKeyEncoded());
+            if (tags != null) {
+                replica.getTags().putAll(ReservedTags.stripReservedTags(tags));
+            }
+            keyStore.put(storeKey, replica);
+            LOG.infov("Replicated KMS key {0} into {1}", primary.getKeyId(), replicaRegion);
+            return replica;
+        }
+    }
+
+    /**
+     * Promotes the copy of a multi-Region key held in {@code primaryRegion} to primary and demotes
+     * the others to replicas. AWS returns no body.
+     */
+    public void updatePrimaryRegion(String keyIdOrArn, String primaryRegion, String requestRegion) {
+        if (primaryRegion == null || primaryRegion.isBlank()) {
+            throw new AwsException("ValidationException",
+                    "The request must contain the parameter PrimaryRegion.", 400);
+        }
+        KmsKey current = resolveKey(keyIdOrArn, arnRegionOr(keyIdOrArn, requestRegion));
+        if (!current.isMultiRegion()) {
+            throw new AwsException("UnsupportedOperationException",
+                    "Key " + current.getKeyId() + " is not a multi-Region key.", 400);
+        }
+        String newPrimaryStoreKey = primaryRegion + "::" + current.getKeyId();
+        KmsKey newPrimary = keyStore.get(newPrimaryStoreKey)
+                .orElseThrow(() -> new AwsException("NotFoundException",
+                        "No copy of key " + current.getKeyId() + " exists in " + primaryRegion + ".", 404));
+
+        synchronized (this) {
+            newPrimary.setPrimaryKeyArn(null);
+            keyStore.put(newPrimaryStoreKey, newPrimary);
+            for (KmsKey related : multiRegionCopies(current.getKeyId())) {
+                if (related.getArn().equals(newPrimary.getArn())) {
+                    continue;
+                }
+                related.setPrimaryKeyArn(newPrimary.getArn());
+                keyStore.put(arnRegionOr(related.getArn(), requestRegion) + "::" + related.getKeyId(), related);
+            }
+        }
+        LOG.infov("Moved the primary Region of KMS key {0} to {1}", current.getKeyId(), primaryRegion);
+    }
+
+    /** Every Region's copy of a multi-Region key, primary and replicas alike. */
+    public List<KmsKey> multiRegionCopies(String keyId) {
+        String suffix = "::" + keyId;
+        return keyStore.scan(k -> k.endsWith(suffix));
+    }
+
+    /** The Region embedded in an ARN, or {@code fallback} when the value is a bare key id. */
+    private static String arnRegionOr(String keyIdOrArn, String fallback) {
+        if (keyIdOrArn != null && keyIdOrArn.startsWith("arn:")) {
+            String[] parts = keyIdOrArn.split(":");
+            if (parts.length > 3 && !parts[3].isBlank()) {
+                return parts[3];
+            }
+        }
+        return fallback;
+    }
+
     private String resolveKeyId(Map<String, String> tags, boolean multiRegion) {
         String overrideId = ReservedTags.extractOverrideKeyId(tags);
         if (overrideId == null) {

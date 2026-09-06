@@ -12,6 +12,8 @@
 | `GenerateRandom` | Generate random bytes |
 | `GetPublicKey` | Get public key material for asymmetric keys |
 | `DescribeKey` | Get key metadata |
+| `ReplicateKey` | Create a replica of a multi-Region primary key in another Region |
+| `UpdatePrimaryRegion` | Move a multi-Region key's primary Region to one of its replicas |
 | `ListKeys` | List all keys |
 | `CreateGrant` | Create a grant for a KMS key |
 | `ListGrants` | List grants for a KMS key |
@@ -153,4 +155,8 @@ aws kms generate-data-key \
 ```
 `CreateKey` also accepts a reserved creation-time tag key, `floci:override-id`, when tests need a deterministic `KeyId`. Floci uses the tag value as the created key id, strips the reserved tag from stored resource tags, and rejects attempts to add `floci:*` tags later via `TagResource`.
 
-`CreateKey` persists `MultiRegion`. A multi-Region key gets an `mrk-` prefixed `KeyId`, and `CreateKey`/`DescribeKey` report `MultiRegion: true` with a `MultiRegionConfiguration` of type `PRIMARY` and no replica keys (`ReplicateKey` is not supported). Single-Region keys report `MultiRegion: false`.
+`CreateKey` persists `MultiRegion`. A multi-Region key gets an `mrk-` prefixed `KeyId`, and `CreateKey`/`DescribeKey` report `MultiRegion: true` with a `MultiRegionConfiguration`. Single-Region keys report `MultiRegion: false` and no `MultiRegionConfiguration`.
+
+`ReplicateKey` creates a copy of a multi-Region primary key in `ReplicaRegion`. The replica keeps the primary's `KeyId`, key spec, key usage and key material, and gets its own Region's ARN, so a ciphertext produced under the primary decrypts under the replica. `Description`, `Policy` and `Tags` default to the primary's. Every copy reports the same `MultiRegionConfiguration`: `PrimaryKey` is the primary and `ReplicaKeys` lists all replicas, with `MultiRegionKeyType` `PRIMARY` or `REPLICA` naming the copy being described. `UpdatePrimaryRegion` promotes one replica and demotes the rest.
+
+The Region of a request is its SigV4 credential scope, so `ReplicateKey` is answered under the Region the aws provider signed it for (the replica's) while the primary named by `KeyId` is looked up in its own ARN's Region.

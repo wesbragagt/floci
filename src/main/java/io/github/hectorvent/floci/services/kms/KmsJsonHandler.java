@@ -42,6 +42,8 @@ public class KmsJsonHandler {
             case "GenerateRandom" -> handleGenerateRandom(request, region);
             case "GetPublicKey" -> handleGetPublicKey(request, region);
             case "DescribeKey" -> handleDescribeKey(request, region);
+            case "ReplicateKey" -> handleReplicateKey(request, region);
+            case "UpdatePrimaryRegion" -> handleUpdatePrimaryRegion(request, region);
             case "ListKeys" -> handleListKeys(request, region);
             case "CreateGrant" -> handleCreateGrant(request, region);
             case "ListGrants" -> handleListGrants(request, region);
@@ -101,6 +103,35 @@ public class KmsJsonHandler {
         ObjectNode response = objectMapper.createObjectNode();
         response.set("KeyMetadata", addKeyMetadata(key));
         return Response.ok(response).build();
+    }
+
+    private Response handleReplicateKey(JsonNode request, String region) {
+        String keyId = request.path("KeyId").asText(null);
+        String replicaRegion = request.path("ReplicaRegion").asText(null);
+        String description = request.path("Description").isMissingNode()
+                ? null : request.path("Description").asText(null);
+        String policy = request.path("Policy").isMissingNode() ? null : request.path("Policy").asText(null);
+        Map<String, String> tags = new HashMap<>();
+        request.path("Tags").forEach(t -> tags.put(t.path("TagKey").asText(), t.path("TagValue").asText()));
+        rejectUnknownReservedTags(tags, "TagException");
+
+        KmsKey replica = service.replicateKey(keyId, replicaRegion, description, policy, tags, region);
+        ObjectNode response = objectMapper.createObjectNode();
+        response.set("ReplicaKeyMetadata", addKeyMetadata(replica));
+        response.put("ReplicaPolicy", replica.getPolicy());
+        ArrayNode replicaTags = response.putArray("ReplicaTags");
+        replica.getTags().forEach((key, value) -> {
+            ObjectNode tag = replicaTags.addObject();
+            tag.put("TagKey", key);
+            tag.put("TagValue", value);
+        });
+        return Response.ok(response).build();
+    }
+
+    private Response handleUpdatePrimaryRegion(JsonNode request, String region) {
+        service.updatePrimaryRegion(request.path("KeyId").asText(null),
+                request.path("PrimaryRegion").asText(null), region);
+        return Response.ok(objectMapper.createObjectNode()).build();
     }
 
     private Response handleGetPublicKey(JsonNode request, String region) {
@@ -685,18 +716,36 @@ public class KmsJsonHandler {
         addAlgorithms(k, keyMetadata);
         keyMetadata.put("MultiRegion", k.isMultiRegion());
         if (k.isMultiRegion()) {
-            // Floci has no replica support, so every multi-Region key is a primary with no replicas.
-            ObjectNode multiRegionConfiguration = keyMetadata.putObject("MultiRegionConfiguration");
-            multiRegionConfiguration.put("MultiRegionKeyType", "PRIMARY");
-            ObjectNode primaryKey = multiRegionConfiguration.putObject("PrimaryKey");
-            primaryKey.put("Arn", k.getArn());
-            primaryKey.put("Region", k.getArn().split(":")[3]);
-            multiRegionConfiguration.putArray("ReplicaKeys");
+            addMultiRegionConfiguration(k, keyMetadata);
         }
         if (k.getDeletionDate() > 0) {
             keyMetadata.put("DeletionDate", k.getDeletionDate());
         }
         return keyMetadata;
+    }
+
+    /**
+     * AWS reports the same configuration on every copy of a multi-Region key: {@code PrimaryKey} is
+     * the primary (itself, when {@code k} is the primary) and {@code ReplicaKeys} lists every
+     * replica, including {@code k} when {@code k} is one.
+     */
+    private void addMultiRegionConfiguration(KmsKey k, ObjectNode keyMetadata) {
+        boolean isReplica = k.getPrimaryKeyArn() != null;
+        String primaryArn = isReplica ? k.getPrimaryKeyArn() : k.getArn();
+        ObjectNode multiRegionConfiguration = keyMetadata.putObject("MultiRegionConfiguration");
+        multiRegionConfiguration.put("MultiRegionKeyType", isReplica ? "REPLICA" : "PRIMARY");
+        addMultiRegionKey(multiRegionConfiguration.putObject("PrimaryKey"), primaryArn);
+        ArrayNode replicaKeys = multiRegionConfiguration.putArray("ReplicaKeys");
+        for (KmsKey copy : service.multiRegionCopies(k.getKeyId())) {
+            if (!copy.getArn().equals(primaryArn)) {
+                addMultiRegionKey(replicaKeys.addObject(), copy.getArn());
+            }
+        }
+    }
+
+    private void addMultiRegionKey(ObjectNode node, String arn) {
+        node.put("Arn", arn);
+        node.put("Region", arn.split(":")[3]);
     }
 
     private ObjectNode errorResponse(String code, String message) {

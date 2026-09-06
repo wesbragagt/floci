@@ -169,6 +169,216 @@ class KmsIntegrationTest {
             .body("KeyMetadata.MultiRegionConfiguration", nullValue());
     }
 
+    /** SigV4 credential scope is the only place a request carries its Region. */
+    private static final String US_WEST_2_CREDENTIAL =
+        "AWS4-HMAC-SHA256 Credential=test/20260227/us-west-2/kms/aws4_request";
+
+    private static String createMultiRegionKey(String description) {
+        return given()
+            .header("X-Amz-Target", "TrentService.CreateKey")
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "Description": "%s",
+                    "MultiRegion": true
+                }
+                """.formatted(description))
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200)
+            .extract().jsonPath().getString("KeyMetadata.Arn");
+    }
+
+    @Test
+    void replicateKeyCreatesAReplicaThatBothCopiesReportConsistently() {
+        String primaryArn = createMultiRegionKey("replicated key");
+        String keyId = primaryArn.substring(primaryArn.lastIndexOf("/") + 1);
+        String replicaArn = "arn:aws:kms:us-west-2:000000000000:key/" + keyId;
+
+        given()
+            .header("X-Amz-Target", "TrentService.ReplicateKey")
+            .header("Authorization", US_WEST_2_CREDENTIAL)
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "KeyId": "%s",
+                    "ReplicaRegion": "us-west-2",
+                    "Description": "replica of the primary",
+                    "Tags": [{"TagKey": "env", "TagValue": "test"}]
+                }
+                """.formatted(primaryArn))
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200)
+            .body("ReplicaKeyMetadata.KeyId", equalTo(keyId))
+            .body("ReplicaKeyMetadata.Arn", equalTo(replicaArn))
+            .body("ReplicaKeyMetadata.Description", equalTo("replica of the primary"))
+            .body("ReplicaKeyMetadata.MultiRegion", equalTo(true))
+            .body("ReplicaKeyMetadata.MultiRegionConfiguration.MultiRegionKeyType", equalTo("REPLICA"))
+            .body("ReplicaKeyMetadata.MultiRegionConfiguration.PrimaryKey.Arn", equalTo(primaryArn))
+            .body("ReplicaPolicy", notNullValue())
+            .body("ReplicaTags[0].TagKey", equalTo("env"));
+
+        // The replica answers DescribeKey in its own Region only.
+        given()
+            .header("X-Amz-Target", "TrentService.DescribeKey")
+            .header("Authorization", US_WEST_2_CREDENTIAL)
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "KeyId": "%s"
+                }
+                """.formatted(keyId))
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200)
+            .body("KeyMetadata.Arn", equalTo(replicaArn))
+            .body("KeyMetadata.MultiRegionConfiguration.MultiRegionKeyType", equalTo("REPLICA"))
+            .body("KeyMetadata.MultiRegionConfiguration.PrimaryKey.Arn", equalTo(primaryArn))
+            .body("KeyMetadata.MultiRegionConfiguration.PrimaryKey.Region", equalTo("us-east-1"))
+            .body("KeyMetadata.MultiRegionConfiguration.ReplicaKeys[0].Arn", equalTo(replicaArn));
+
+        // and the primary now lists it.
+        given()
+            .header("X-Amz-Target", "TrentService.DescribeKey")
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "KeyId": "%s"
+                }
+                """.formatted(keyId))
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200)
+            .body("KeyMetadata.MultiRegionConfiguration.MultiRegionKeyType", equalTo("PRIMARY"))
+            .body("KeyMetadata.MultiRegionConfiguration.ReplicaKeys[0].Arn", equalTo(replicaArn))
+            .body("KeyMetadata.MultiRegionConfiguration.ReplicaKeys[0].Region", equalTo("us-west-2"));
+    }
+
+    @Test
+    void replicateKeyRejectsASingleRegionKey() {
+        String keyArn = given()
+            .header("X-Amz-Target", "TrentService.CreateKey")
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "Description": "single-region key to replicate"
+                }
+                """)
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200)
+            .extract().jsonPath().getString("KeyMetadata.Arn");
+
+        given()
+            .header("X-Amz-Target", "TrentService.ReplicateKey")
+            .header("Authorization", US_WEST_2_CREDENTIAL)
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "KeyId": "%s",
+                    "ReplicaRegion": "us-west-2"
+                }
+                """.formatted(keyArn))
+        .when()
+            .post("/")
+        .then()
+            .statusCode(400)
+            .body("__type", equalTo("UnsupportedOperationException"));
+    }
+
+    @Test
+    void replicateKeyRejectsARegionThatAlreadyHasACopy() {
+        String primaryArn = createMultiRegionKey("already replicated");
+
+        given()
+            .header("X-Amz-Target", "TrentService.ReplicateKey")
+            .header("Authorization", US_WEST_2_CREDENTIAL)
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "KeyId": "%s",
+                    "ReplicaRegion": "eu-west-1"
+                }
+                """.formatted(primaryArn))
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200);
+
+        given()
+            .header("X-Amz-Target", "TrentService.ReplicateKey")
+            .header("Authorization", US_WEST_2_CREDENTIAL)
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "KeyId": "%s",
+                    "ReplicaRegion": "eu-west-1"
+                }
+                """.formatted(primaryArn))
+        .when()
+            .post("/")
+        .then()
+            .statusCode(400)
+            .body("__type", equalTo("AlreadyExistsException"));
+    }
+
+    @Test
+    void updatePrimaryRegionSwapsTheRolesOfTheTwoCopies() {
+        String primaryArn = createMultiRegionKey("primary to move");
+        String keyId = primaryArn.substring(primaryArn.lastIndexOf("/") + 1);
+        String replicaArn = "arn:aws:kms:ap-south-1:000000000000:key/" + keyId;
+
+        given()
+            .header("X-Amz-Target", "TrentService.ReplicateKey")
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "KeyId": "%s",
+                    "ReplicaRegion": "ap-south-1"
+                }
+                """.formatted(primaryArn))
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200);
+
+        given()
+            .header("X-Amz-Target", "TrentService.UpdatePrimaryRegion")
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "KeyId": "%s",
+                    "PrimaryRegion": "ap-south-1"
+                }
+                """.formatted(primaryArn))
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200);
+
+        given()
+            .header("X-Amz-Target", "TrentService.DescribeKey")
+            .contentType(KMS_CONTENT_TYPE)
+            .body("""
+                {
+                    "KeyId": "%s"
+                }
+                """.formatted(keyId))
+        .when()
+            .post("/")
+        .then()
+            .statusCode(200)
+            .body("KeyMetadata.MultiRegionConfiguration.MultiRegionKeyType", equalTo("REPLICA"))
+            .body("KeyMetadata.MultiRegionConfiguration.PrimaryKey.Arn", equalTo(replicaArn))
+            .body("KeyMetadata.MultiRegionConfiguration.ReplicaKeys[0].Arn", equalTo(primaryArn));
+    }
+
     @Test
     void generateMacAndVerifyMacRoundTripThroughJsonHandler() {
         String keyId = given()
