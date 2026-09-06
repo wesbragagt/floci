@@ -172,7 +172,14 @@ public class CloudWatchLogsService implements ResourceProvider {
 
     public void createLogGroup(String name, Integer retentionInDays, Map<String, String> tags,
                                boolean deletionProtectionEnabled, String kmsKeyId, String region) {
-        createLogGroupForAccount(null, name, retentionInDays, tags, deletionProtectionEnabled, kmsKeyId, region);
+        createLogGroup(name, retentionInDays, tags, deletionProtectionEnabled, kmsKeyId, null, region);
+    }
+
+    public void createLogGroup(String name, Integer retentionInDays, Map<String, String> tags,
+                               boolean deletionProtectionEnabled, String kmsKeyId, String logGroupClass,
+                               String region) {
+        createLogGroupForAccount(null, name, retentionInDays, tags, deletionProtectionEnabled,
+                kmsKeyId, logGroupClass, region);
     }
 
     public void createLogGroupForAccount(
@@ -190,6 +197,13 @@ public class CloudWatchLogsService implements ResourceProvider {
     public void createLogGroupForAccount(
             String accountId, String name, Integer retentionInDays,
             Map<String, String> tags, boolean deletionProtectionEnabled, String kmsKeyId, String region) {
+        createLogGroupForAccount(accountId, name, retentionInDays, tags, deletionProtectionEnabled,
+                kmsKeyId, null, region);
+    }
+
+    public void createLogGroupForAccount(
+            String accountId, String name, Integer retentionInDays, Map<String, String> tags,
+            boolean deletionProtectionEnabled, String kmsKeyId, String logGroupClass, String region) {
         if (name == null || name.isBlank()) {
             throw new AwsException("InvalidParameterException", "logGroupName is required.", 400);
         }
@@ -203,6 +217,7 @@ public class CloudWatchLogsService implements ResourceProvider {
         group.setCreatedTime(System.currentTimeMillis());
         group.setRetentionInDays(retentionInDays);
         group.setDeletionProtectionEnabled(deletionProtectionEnabled);
+        group.setLogGroupClass(normalizeLogGroupClass(logGroupClass));
         if (kmsKeyId != null && !kmsKeyId.isBlank()) {
             group.setKmsKeyId(kmsKeyId);
         }
@@ -211,6 +226,22 @@ public class CloudWatchLogsService implements ResourceProvider {
         }
         putForAccount(groupStore, accountId, key, group);
         LOG.infov("Created log group: {0} in region {1}", name, region);
+    }
+
+    /** LogGroupClass from the CloudWatch Logs model (logs/2014-03-28/service-2.json). */
+    private static final Set<String> LOG_GROUP_CLASSES = Set.of("STANDARD", "INFREQUENT_ACCESS", "DELIVERY");
+
+    private static String normalizeLogGroupClass(String logGroupClass) {
+        if (logGroupClass == null || logGroupClass.isBlank()) {
+            return "STANDARD";
+        }
+        if (!LOG_GROUP_CLASSES.contains(logGroupClass)) {
+            throw new AwsException("InvalidParameterException",
+                    "1 validation error detected: Value '" + logGroupClass
+                            + "' at 'logGroupClass' failed to satisfy constraint: Member must satisfy enum value set: "
+                            + "[INFREQUENT_ACCESS, DELIVERY, STANDARD]", 400);
+        }
+        return logGroupClass;
     }
 
     public void deleteLogGroup(String name, String region) {

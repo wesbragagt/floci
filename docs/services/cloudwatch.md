@@ -51,6 +51,12 @@ Log group deletion protection defaults to disabled and is persisted with the log
 enabled, `DeleteLogGroup` returns `ValidationException` until protection is explicitly disabled
 with `PutLogGroupDeletionProtection`.
 
+`CreateLogGroup` persists `logGroupClass` and `DescribeLogGroups` returns it. Accepted values are
+`STANDARD` (the default when the parameter is absent), `INFREQUENT_ACCESS` and `DELIVERY`; anything
+else is `InvalidParameterException`. The class is a record only: no API behaves differently because
+of it. `DescribeLogGroups` also returns `logGroupArn` alongside `arn`, as AWS does, but Floci omits
+the `:*` suffix AWS appends to `arn`.
+
 Two actions are currently simplified:
 
 - **`PutSubscriptionFilter`** stores the filter so that `DescribeSubscriptionFilters`

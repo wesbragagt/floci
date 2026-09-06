@@ -685,6 +685,49 @@ class CloudWatchLogsHandlerTest {
         assertThat(ex.getMessage(), containsString("query-result"));
     }
 
+    // ──────────────────────────── logGroupClass ────────────────────────────
+
+    @Test
+    void createLogGroupPersistsLogGroupClassAndDescribeReturnsIt() {
+        String infrequentGroup = GROUP + "-infrequent";
+        ObjectNode create = MAPPER.createObjectNode();
+        create.put("logGroupName", infrequentGroup);
+        create.put("logGroupClass", "INFREQUENT_ACCESS");
+
+        assertEquals(200, handler.handle("CreateLogGroup", create, REGION).getStatus());
+
+        JsonNode group = describeGroupNamed(infrequentGroup);
+        assertEquals("INFREQUENT_ACCESS", group.path("logGroupClass").asText());
+        assertEquals(GROUP_ARN.replace(GROUP, infrequentGroup), group.path("logGroupArn").asText());
+    }
+
+    @Test
+    void describeLogGroupsDefaultsLogGroupClassToStandard() {
+        assertEquals("STANDARD", describeGroup().path("logGroupClass").asText());
+    }
+
+    @Test
+    void createLogGroupRejectsAnUnknownLogGroupClass() {
+        ObjectNode create = MAPPER.createObjectNode();
+        create.put("logGroupName", GROUP + "-bogus-class");
+        create.put("logGroupClass", "GLACIER");
+
+        AwsException ex = assertThrows(AwsException.class,
+                () -> handler.handle("CreateLogGroup", create, REGION));
+        assertEquals("InvalidParameterException", ex.getErrorCode());
+        assertThat(ex.getMessage(), containsString("logGroupClass"));
+    }
+
+    private JsonNode describeGroupNamed(String name) {
+        ObjectNode request = MAPPER.createObjectNode();
+        request.put("logGroupNamePrefix", name);
+        Response response = handler.handle("DescribeLogGroups", request, REGION);
+        assertEquals(200, response.getStatus());
+        ArrayNode groups = (ArrayNode) ((ObjectNode) response.getEntity()).path("logGroups");
+        assertEquals(1, groups.size());
+        return groups.get(0);
+    }
+
     private JsonNode describeGroup() {
         ObjectNode request = MAPPER.createObjectNode();
         request.put("logGroupNamePrefix", GROUP);

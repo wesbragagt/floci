@@ -15,6 +15,7 @@ public class LogGroup {
     private Integer retentionInDays;
     private boolean deletionProtectionEnabled;
     private String kmsKeyId;
+    private String logGroupClass = "STANDARD";
     private Map<String, String> tags = new HashMap<>();
 
     public LogGroup() {}
@@ -35,6 +36,9 @@ public class LogGroup {
 
     public String getKmsKeyId() { return kmsKeyId; }
     public void setKmsKeyId(String kmsKeyId) { this.kmsKeyId = kmsKeyId; }
+
+    public String getLogGroupClass() { return logGroupClass; }
+    public void setLogGroupClass(String logGroupClass) { this.logGroupClass = logGroupClass; }
 
     public Map<String, String> getTags() { return tags; }
     public void setTags(Map<String, String> tags) { this.tags = tags; }

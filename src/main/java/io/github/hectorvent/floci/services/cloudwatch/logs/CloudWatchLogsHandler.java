@@ -87,7 +87,9 @@ public class CloudWatchLogsHandler {
         boolean deletionProtectionEnabled = request.path("deletionProtectionEnabled").asBoolean(false);
         Map<String, String> tags = extractTags(request.path("tags"));
         String kmsKeyId = request.path("kmsKeyId").asText(null);
-        logsService.createLogGroup(name, retentionInDays, tags, deletionProtectionEnabled, kmsKeyId, region);
+        String logGroupClass = request.path("logGroupClass").asText(null);
+        logsService.createLogGroup(name, retentionInDays, tags, deletionProtectionEnabled, kmsKeyId,
+                logGroupClass, region);
         return Response.ok(objectMapper.createObjectNode()).build();
     }
 
@@ -121,7 +123,12 @@ public class CloudWatchLogsHandler {
             ObjectNode node = objectMapper.createObjectNode();
             node.put("logGroupName", g.getLogGroupName());
             node.put("createdTime", g.getCreatedTime());
-            node.put("arn", logsService.buildArn(g.getLogGroupName(), region));
+            String groupArn = logsService.buildArn(g.getLogGroupName(), region);
+            node.put("arn", groupArn);
+            // AWS returns the same ARN twice: `arn` with a `:*` suffix and `logGroupArn` without.
+            // Floci omits the suffix on both.
+            node.put("logGroupArn", groupArn);
+            node.put("logGroupClass", g.getLogGroupClass());
             if (g.getRetentionInDays() != null) {
                 node.put("retentionInDays", g.getRetentionInDays());
             }
