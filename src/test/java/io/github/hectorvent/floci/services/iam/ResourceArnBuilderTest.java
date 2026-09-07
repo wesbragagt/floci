@@ -2,6 +2,7 @@ package io.github.hectorvent.floci.services.iam;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.ws.rs.container.ContainerRequestContext;
+import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.UriInfo;
@@ -308,5 +309,104 @@ class ResourceArnBuilderTest {
         when(uriInfo.getPath()).thenReturn("/2015-03-31/functions/my-function/invocations");
         String arn = builder.build("lambda", ctx, "us-east-1", "000000000000");
         assertEquals("arn:aws:lambda:us-east-1:000000000000:function:my-function", arn);
+    }
+
+    // ── ELBv2 ───────────────────────────────────────────────────────────────────
+
+    private static final String TARGET_GROUP_ARN =
+            "arn:aws:elasticloadbalancing:us-east-1:000000000000:targetgroup/k8s-lbtest-echo/573d660b";
+    private static final String LOAD_BALANCER_ARN =
+            "arn:aws:elasticloadbalancing:us-east-1:000000000000:loadbalancer/net/k8s-lbtest-echo/646a5b30";
+
+    /** A Query-protocol request: the parameters arrive form-encoded in the body. */
+    private void setFormBody(String body) {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        when(ctx.getMediaType()).thenReturn(MediaType.APPLICATION_FORM_URLENCODED_TYPE);
+        when(ctx.getEntityStream()).thenReturn(new ByteArrayInputStream(bytes));
+        doAnswer(inv -> {
+            InputStream newIn = inv.getArgument(0);
+            when(ctx.getEntityStream()).thenReturn(newIn);
+            return null;
+        }).when(ctx).setEntityStream(any(InputStream.class));
+    }
+
+    @Test
+    void elbV2TakesTheTargetGroupArnFromTheRequest() {
+        setFormBody("Action=RegisterTargets&Version=2015-12-01&TargetGroupArn="
+                + urlEncode(TARGET_GROUP_ARN) + "&Targets.member.1.Id=10.244.1.7&Targets.member.1.Port=8080");
+        assertEquals(List.of(TARGET_GROUP_ARN),
+                builder.buildResources("elasticloadbalancing", ctx, "us-east-1", "000000000000"));
+    }
+
+    @Test
+    void elbV2TakesEveryArnOfAMemberList() {
+        setFormBody("Action=AddTags&Version=2015-12-01"
+                + "&ResourceArns.member.1=" + urlEncode(TARGET_GROUP_ARN)
+                + "&ResourceArns.member.2=" + urlEncode(LOAD_BALANCER_ARN)
+                + "&Tags.member.1.Key=elbv2.k8s.aws%2Fcluster&Tags.member.1.Value=kind-local");
+        assertEquals(List.of(TARGET_GROUP_ARN, LOAD_BALANCER_ARN),
+                builder.buildResources("elasticloadbalancing", ctx, "us-east-1", "000000000000"));
+    }
+
+    @Test
+    void elbV2StopsAMemberListAtTheFirstGap() {
+        setFormBody("Action=DescribeTargetGroups&Version=2015-12-01"
+                + "&TargetGroupArns.member.1=" + urlEncode(TARGET_GROUP_ARN)
+                + "&TargetGroupArns.member.3=" + urlEncode(LOAD_BALANCER_ARN));
+        assertEquals(List.of(TARGET_GROUP_ARN),
+                builder.buildResources("elasticloadbalancing", ctx, "us-east-1", "000000000000"));
+    }
+
+    @Test
+    void elbV2FallsBackToWildcardWhenTheRequestNamesNoResource() {
+        setFormBody("Action=CreateTargetGroup&Version=2015-12-01&Name=probe-tg&Protocol=TCP&Port=8080");
+        assertEquals(List.of("*"),
+                builder.buildResources("elasticloadbalancing", ctx, "us-east-1", "000000000000"));
+    }
+
+    @Test
+    void elbV2IgnoresAParameterThatIsNotAnArn() {
+        // The listener ARN of a rule request is an ARN; a rule priority is not.
+        setFormBody("Action=SetRulePriorities&Version=2015-12-01&RulePriorities.member.1.Priority=1");
+        assertEquals(List.of("*"),
+                builder.buildResources("elasticloadbalancing", ctx, "us-east-1", "000000000000"));
+    }
+
+    // ── EC2 ─────────────────────────────────────────────────────────────────────
+
+    @Test
+    void ec2BuildsASecurityGroupArnFromResourceId() {
+        setFormBody("Action=CreateTags&Version=2016-11-15&ResourceId.1=sg-1c5896654027ed739"
+                + "&Tag.1.Key=elbv2.k8s.aws%2Fcluster&Tag.1.Value=kind-local");
+        assertEquals(List.of("arn:aws:ec2:us-east-1:000000000000:security-group/sg-1c5896654027ed739"),
+                builder.buildResources("ec2", ctx, "us-east-1", "000000000000"));
+    }
+
+    @Test
+    void ec2BuildsASecurityGroupArnFromGroupId() {
+        setFormBody("Action=DeleteSecurityGroup&Version=2016-11-15&GroupId=sg-1c5896654027ed739");
+        assertEquals(List.of("arn:aws:ec2:us-east-1:000000000000:security-group/sg-1c5896654027ed739"),
+                builder.buildResources("ec2", ctx, "us-east-1", "000000000000"));
+    }
+
+    @Test
+    void ec2BuildsOneArnPerTaggedResource() {
+        setFormBody("Action=DeleteTags&Version=2016-11-15&ResourceId.1=sg-0a1b&ResourceId.2=i-0c2d");
+        assertEquals(List.of("arn:aws:ec2:us-east-1:000000000000:security-group/sg-0a1b",
+                        "arn:aws:ec2:us-east-1:000000000000:instance/i-0c2d"),
+                builder.buildResources("ec2", ctx, "us-east-1", "000000000000"));
+    }
+
+    @Test
+    void ec2FallsBackToWildcardForAnUnknownIdPrefixOrNoResource() {
+        setFormBody("Action=CreateTags&Version=2016-11-15&ResourceId.1=zz-not-a-resource");
+        assertEquals(List.of("*"), builder.buildResources("ec2", ctx, "us-east-1", "000000000000"));
+
+        setFormBody("Action=DescribeSubnets&Version=2016-11-15");
+        assertEquals(List.of("*"), builder.buildResources("ec2", ctx, "us-east-1", "000000000000"));
+    }
+
+    private static String urlEncode(String value) {
+        return java.net.URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 }

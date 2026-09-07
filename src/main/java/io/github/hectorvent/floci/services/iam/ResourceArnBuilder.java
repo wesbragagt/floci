@@ -3,6 +3,7 @@ package io.github.hectorvent.floci.services.iam;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.hectorvent.floci.core.common.AwsArnUtils;
+import io.github.hectorvent.floci.core.common.QueryRequestParameters;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.container.ContainerRequestContext;
@@ -13,6 +14,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -58,6 +60,8 @@ public class ResourceArnBuilder {
             case "secretsmanager" -> List.of(buildSecretsManagerArn(ctx, region, accountId));
             case "ssm"            -> List.of(buildSsmArn(ctx, region, accountId));
             case "kms"            -> List.of(buildKmsArn(path, region, accountId));
+            case "elasticloadbalancing" -> buildElbV2Arns(ctx);
+            case "ec2"            -> buildEc2Arns(ctx, region, accountId);
             default               -> List.of("*");
         };
     }
@@ -255,6 +259,136 @@ public class ResourceArnBuilder {
             return tableName;
         }
         return AwsArnUtils.Arn.of("dynamodb", region, accountId, "table/" + tableName).toString();
+    }
+
+    // ── ELBv2 ───────────────────────────────────────────────────────────────────
+
+    /**
+     * ELBv2 names the resource a request changes by ARN, in one of a handful of parameters,
+     * so the ARN is taken from the request rather than built. AWS's reference policies scope
+     * these actions to {@code arn:aws:elasticloadbalancing:*:*:targetgroup/*&#47;*} and the
+     * matching load balancer, listener and listener-rule patterns, and returning {@code *}
+     * for them matched none of those.
+     *
+     * <p>The ARNs are used verbatim: they carry their own Region and account, and an ARN the
+     * caller made up matches only a policy that would allow it anyway.
+     *
+     * <p>A request that names no resource ({@code CreateLoadBalancer},
+     * {@code CreateTargetGroup}, the Describes) still resolves to {@code *}, which is the
+     * resource AWS documents for those actions.
+     */
+    private List<String> buildElbV2Arns(ContainerRequestContext ctx) {
+        Map<String, String> params = QueryRequestParameters.of(ctx);
+        Set<String> arns = new LinkedHashSet<>();
+        for (String name : ELB_V2_ARN_PARAMS) {
+            addIfArn(arns, params.get(name));
+        }
+        for (String name : ELB_V2_ARN_LIST_PARAMS) {
+            for (int i = 1; i <= MAX_MEMBER_LIST; i++) {
+                String value = params.get(name + ".member." + i);
+                if (value == null) {
+                    break;
+                }
+                addIfArn(arns, value);
+            }
+        }
+        return arns.isEmpty() ? List.of("*") : new ArrayList<>(arns);
+    }
+
+    /** Singular ARN parameters: the resource the action targets. */
+    private static final List<String> ELB_V2_ARN_PARAMS =
+            List.of("LoadBalancerArn", "TargetGroupArn", "ListenerArn", "RuleArn");
+
+    /** Member-list ARN parameters: {@code AddTags} / {@code RemoveTags} and the batch Describes. */
+    private static final List<String> ELB_V2_ARN_LIST_PARAMS =
+            List.of("ResourceArns", "LoadBalancerArns", "TargetGroupArns", "ListenerArns", "RuleArns");
+
+    /**
+     * A Query-protocol member list is 1-based and contiguous, so the scan stops at the first
+     * gap. The cap bounds the work an untrusted request can ask for on the enforcement path;
+     * AWS's own limit for these lists is well under it.
+     */
+    private static final int MAX_MEMBER_LIST = 100;
+
+    private static void addIfArn(Set<String> arns, String value) {
+        if (value != null && value.startsWith("arn:")) {
+            arns.add(value.trim());
+        }
+    }
+
+    // ── EC2 ─────────────────────────────────────────────────────────────────────
+
+    /**
+     * EC2 names resources by id, not ARN, so the ARN is built from the id's type prefix:
+     * {@code sg-} becomes {@code security-group}, and so on. Only the parameters that name
+     * the resource an action changes are read ({@code ResourceId.N} on {@code CreateTags} and
+     * {@code DeleteTags}, {@code GroupId} on the security-group calls), which is what AWS's
+     * reference policies scope, for example {@code arn:aws:ec2:*:*:security-group/*} on
+     * {@code ec2:CreateTags}.
+     *
+     * <p>Anything else, including an unknown id prefix, resolves to {@code *} as before.
+     */
+    private List<String> buildEc2Arns(ContainerRequestContext ctx, String region, String accountId) {
+        Map<String, String> params = QueryRequestParameters.of(ctx);
+        Set<String> arns = new LinkedHashSet<>();
+        addEc2Arn(arns, params.get("GroupId"), region, accountId);
+        for (String name : List.of("ResourceId", "ResourceIds.member", "GroupIds.member")) {
+            for (int i = 1; i <= MAX_MEMBER_LIST; i++) {
+                String value = params.get(name + "." + i);
+                if (value == null) {
+                    break;
+                }
+                addEc2Arn(arns, value, region, accountId);
+            }
+        }
+        return arns.isEmpty() ? List.of("*") : new ArrayList<>(arns);
+    }
+
+    private static void addEc2Arn(Set<String> arns, String resourceId, String region, String accountId) {
+        if (resourceId == null || resourceId.isEmpty()) {
+            return;
+        }
+        String type = ec2ResourceType(resourceId);
+        if (type == null) {
+            return;
+        }
+        arns.add(AwsArnUtils.Arn.of("ec2", region, accountId, type + "/" + resourceId).toString());
+    }
+
+    /**
+     * The ARN resource type for an EC2 resource id, or null when the prefix is not one AWS
+     * documents. Mirrors {@code Ec2Service.inferResourceType}, which answers the same question
+     * for {@code DescribeTags}; the two lists are independent because this one has to be
+     * conservative (an unrecognised prefix must fall back to {@code *}) and that one does not.
+     */
+    private static String ec2ResourceType(String resourceId) {
+        int dash = resourceId.indexOf('-');
+        if (dash <= 0) {
+            return null;
+        }
+        return switch (resourceId.substring(0, dash)) {
+            case "sg" -> "security-group";
+            case "sgr" -> "security-group-rule";
+            case "i" -> "instance";
+            case "vpc" -> "vpc";
+            case "subnet" -> "subnet";
+            case "eni" -> "network-interface";
+            case "rtb" -> "route-table";
+            case "igw" -> "internet-gateway";
+            case "nat" -> "natgateway";
+            case "acl" -> "network-acl";
+            case "eipalloc" -> "elastic-ip";
+            case "vol" -> "volume";
+            case "snap" -> "snapshot";
+            case "ami" -> "image";
+            case "lt" -> "launch-template";
+            case "pl" -> "prefix-list";
+            case "vpce" -> "vpc-endpoint";
+            case "tgw" -> "transit-gateway";
+            case "key" -> "key-pair";
+            case "cr" -> "capacity-reservation";
+            default -> null;
+        };
     }
 
     // ── Kinesis ──────────────────────────────────────────────────────────────────

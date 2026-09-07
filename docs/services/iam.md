@@ -402,6 +402,31 @@ account key carries no identity policies of its own.
   …) matches only if the request value differs from **all** of them. This is what makes
   `ForAllValues:StringNotEquals` on `dynamodb:Attributes` a usable deny-list.
 
+#### The resource a request resolves to
+
+A statement's `Resource` is matched against the ARN floci works out for the request. It
+resolves one for S3 (bucket and key from the path), Lambda, SQS, SNS, DynamoDB, Kinesis,
+Secrets Manager, SSM, KMS, ELBv2 and EC2:
+
+- ELBv2 takes the ARN the request already carries: `LoadBalancerArn`, `TargetGroupArn`,
+  `ListenerArn`, `RuleArn`, or every member of `ResourceArns`, `LoadBalancerArns`,
+  `TargetGroupArns`, `ListenerArns` and `RuleArns`. This is what lets a policy scoped to
+  `arn:aws:elasticloadbalancing:*:*:targetgroup/*/*` match `RegisterTargets`, the shape AWS
+  uses in its reference policies.
+- EC2 builds one from the resource id and its type prefix, for the parameters that name the
+  resource an action changes: `ResourceId.N` (`CreateTags`, `DeleteTags`) and `GroupId`. So
+  `sg-0a1b2c` becomes `arn:aws:ec2:<region>:<account>:security-group/sg-0a1b2c`, which a
+  policy scoped to `arn:aws:ec2:*:*:security-group/*` matches.
+
+**Everything else resolves to `*`**, including a request that names no resource
+(`CreateLoadBalancer`, `CreateTargetGroup`, the Describes), an EC2 id whose prefix is not one
+of the documented types, and every service without a branch of its own. `*` matches a
+policy whose `Resource` is `*` and no narrower pattern, so a statement scoped to an ARN
+pattern does not apply to those requests.
+
+When a request names several resources (an `AddTags` over four ARNs), every one of them must
+be allowed, which is what AWS does.
+
 #### Condition keys floci populates
 
 A `Condition` operator can only match a key floci actually places in the request context.
