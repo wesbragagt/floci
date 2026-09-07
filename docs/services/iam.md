@@ -432,6 +432,24 @@ floci populates:
   `AccessDeniedException` instead of the `ValidationException` DynamoDB would return. Failing
   closed is the correct direction for a security boundary.
 
+- `aws:RequestTag/<key>`, `aws:TagKeys` and `aws:ResourceTag/<key>`: for every service other
+  than S3 and DynamoDB. The tag condition keys are not per-service on AWS, and the reference
+  IAM policies AWS publishes for its own controllers (aws-load-balancer-controller, Karpenter)
+  scope every mutating action through them.
+
+  `aws:RequestTag` and `aws:TagKeys` come from the tags the request itself carries: the Query
+  protocol's `Tags.member.N.Key` / `Value` pairs (ELBv2, IAM, RDS, ...), EC2's
+  `TagSpecification.N.Tag.M.Key` form, a bare `TagKeys.member.N` list, and a JSON body's
+  `tags` or `Tags` map or `{Key, Value}` list. A key the request names without a value
+  (`RemoveTags`, `DeleteTags`) lands in `aws:TagKeys` only, matching AWS, where
+  `aws:RequestTag` covers the tags a request is trying to set.
+
+  `aws:ResourceTag/<key>` holds the tags already stored on the resources the request names,
+  for the services that can look them up: ELBv2 (by ARN) and EC2 (by resource id). A request
+  that names several tagged resources gets their tags merged into one context, where AWS
+  evaluates each resource on its own. A service with no lookup, or a resource carrying no
+  tags, leaves `aws:ResourceTag` absent, so a policy scoped through it denies the request.
+
 **Any other condition key is absent from the request context.** A plain (non-`IfExists`)
 operator on an absent key makes the whole statement *not apply*: it neither matches nor
 blocks. A `DenyRootUser`-style guardrail keyed on `aws:PrincipalArn` therefore fires against

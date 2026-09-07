@@ -4745,6 +4745,21 @@ public class Ec2Service implements ContainerTeardown, ResourceProvider {
         return result;
     }
 
+    /**
+     * Tags stored on one resource, keyed by tag key. {@code describeTags} answers the same
+     * question by scanning every tagged resource, which is more work than the IAM
+     * enforcement path needs to populate {@code aws:ResourceTag/<key>} for the resource a
+     * request names. Unlike {@code describeTags} this does not call
+     * {@code ensureDefaultResources}: authorizing a request must not create resources.
+     */
+    public Map<String, String> tagsForResource(String resourceId) {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (Tag tag : tags.get(resourceId).orElse(List.of())) {
+            result.put(tag.getKey(), tag.getValue());
+        }
+        return result;
+    }
+
     private String inferResourceType(String resourceId) {
         if (resourceId.startsWith("i-")) {
             return "instance";
