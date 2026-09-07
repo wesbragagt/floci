@@ -96,6 +96,7 @@ Floci supports Application Load Balancers (ALB) and Network Load Balancers (NLB)
 - `DescribeSSLPolicies` returns a pre-seeded list of standard AWS SSL policies (`ELBSecurityPolicy-*`).
 - `DescribeAccountLimits` returns standard default limits (e.g., 50 load balancers per region, 100 target groups, etc.).
 - `routing.http.preserve_host_header.enabled` (default `false`) controls whether the original client Host header is forwarded to targets unchanged, or replaced with the target's `host:port`.
+- Tags are mirrored into the [Resource Groups Tagging API](resource-groups-tagging.md), so `GetResources` with a tag filter finds load balancers, target groups, listeners and rules, and a delete removes them from it. This is how a caller that discovers its own resources by tag works, the AWS load balancer controller among them. Tags set at create time, `AddTags` and `RemoveTags` all keep the two in step, and a delete that cascades (a load balancer's listeners and their rules) removes each cascaded resource as well.
 
 ## ARN Format
 

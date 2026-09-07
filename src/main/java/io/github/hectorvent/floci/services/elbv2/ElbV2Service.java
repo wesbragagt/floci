@@ -11,6 +11,7 @@ import io.github.hectorvent.floci.core.storage.StorageFactory;
 import io.github.hectorvent.floci.services.ec2.Ec2Service;
 import io.github.hectorvent.floci.services.ec2.model.Subnet;
 import io.github.hectorvent.floci.services.elbv2.model.*;
+import io.github.hectorvent.floci.services.resourcegroupstagging.ResourceGroupsTaggingService;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -47,6 +48,15 @@ public class ElbV2Service implements ResourceProvider {
 
     @Inject
     EmulatorConfig config;
+
+    /**
+     * The Resource Groups Tagging index, which answers {@code GetResources}. Every tag change
+     * here is mirrored into it so a caller that finds its resources by tag (the AWS load
+     * balancer controller, Terraform's tag-based data sources) sees them, the way
+     * {@code EventBridgeService} and {@code RdsService} already register theirs.
+     */
+    @Inject
+    ResourceGroupsTaggingService taggingService;
 
     private static final String CANONICAL_HOSTED_ZONE_ID = "Z35SXDOTRQ7X7K";
 
@@ -212,6 +222,7 @@ public class ElbV2Service implements ResourceProvider {
         lbToListeners.put(arn, new ArrayList<>());
         if (!initialTags.isEmpty()) {
             tags.put(arn, new LinkedHashMap<>(initialTags));
+            indexTags(arn, initialTags);
         }
         return lb;
     }
@@ -261,9 +272,11 @@ public class ElbV2Service implements ResourceProvider {
             for (String listenerArn : listenerArns) {
                 dataPlane.stopListener(listenerArn);
                 regionListeners.remove(listenerArn);
+                forgetTags(listenerArn);
                 List<String> ruleArns = listenerToRules.remove(listenerArn);
                 if (ruleArns != null) {
                     ruleArns.forEach(regionRules::remove);
+                    ruleArns.forEach(this::forgetTags);
                 }
             }
             listeners.put(region, regionListeners);
@@ -271,7 +284,7 @@ public class ElbV2Service implements ResourceProvider {
         }
         // remove from TG index
         tgToLbs.values().forEach(lbSet -> lbSet.remove(arn));
-        tags.remove(arn);
+        forgetTags(arn);
         loadBalancers.put(region, regionLbs);
     }
 
@@ -377,6 +390,7 @@ public class ElbV2Service implements ResourceProvider {
         tgToLbs.put(arn, ConcurrentHashMap.newKeySet());
         if (!initialTags.isEmpty()) {
             tags.put(arn, new LinkedHashMap<>(initialTags));
+            indexTags(arn, initialTags);
         }
         healthChecker.startMonitoring(tg);
         return tg;
@@ -423,7 +437,7 @@ public class ElbV2Service implements ResourceProvider {
         targetGroups.getOrDefault(region, Map.of()).remove(arn);
         persistRegion(targetGroups, region);
         tgToLbs.remove(arn);
-        tags.remove(arn);
+        forgetTags(arn);
     }
 
     public void modifyTargetGroup(String region, String arn, String healthCheckProtocol,
@@ -507,6 +521,7 @@ public class ElbV2Service implements ResourceProvider {
 
         if (!initialTags.isEmpty()) {
             tags.put(listenerArn, new LinkedHashMap<>(initialTags));
+            indexTags(listenerArn, initialTags);
         }
         dataPlane.startListener(listener, region, getListenerRules(region, listenerArn));
         return listener;
@@ -552,10 +567,11 @@ public class ElbV2Service implements ResourceProvider {
         List<String> ruleArns = listenerToRules.remove(listenerArn);
         if (ruleArns != null) {
             ruleArns.forEach(regionRules::remove);
+            ruleArns.forEach(this::forgetTags);
         }
         listeners.put(region, regionListeners);
         rules.put(region, regionRules);
-        tags.remove(listenerArn);
+        forgetTags(listenerArn);
         unlinkUnreferencedTargetGroups(region, listener.getLoadBalancerArn());
     }
 
@@ -655,6 +671,7 @@ public class ElbV2Service implements ResourceProvider {
 
         if (!initialTags.isEmpty()) {
             tags.put(ruleArn, new LinkedHashMap<>(initialTags));
+            indexTags(ruleArn, initialTags);
         }
         dataPlane.recompileRules(listenerArn, getListenerRules(region, listenerArn));
         return rule;
@@ -693,7 +710,7 @@ public class ElbV2Service implements ResourceProvider {
         regionRules.remove(ruleArn);
         rules.put(region, regionRules);
         listenerToRules.getOrDefault(listenerArn, List.of()).remove(ruleArn);
-        tags.remove(ruleArn);
+        forgetTags(ruleArn);
         Listener listener = listeners.getOrDefault(region, Map.of()).get(listenerArn);
         if (listener != null) {
             unlinkUnreferencedTargetGroups(region, listener.getLoadBalancerArn());
@@ -820,6 +837,7 @@ public class ElbV2Service implements ResourceProvider {
         for (String arn : resourceArns) {
             tags.computeIfAbsent(arn, k -> new LinkedHashMap<>()).putAll(newTags);
             tags.put(arn, tags.get(arn));
+            indexTags(arn, newTags);
         }
     }
 
@@ -829,8 +847,42 @@ public class ElbV2Service implements ResourceProvider {
             if (resourceTags != null) {
                 tagKeys.forEach(resourceTags::remove);
                 tags.put(arn, resourceTags);
+                unindexTagKeys(arn, tagKeys);
             }
         }
+    }
+
+    /**
+     * Mirrors a tag change into the Resource Groups Tagging index. The Region comes from the
+     * ARN, which every ELBv2 ARN carries, because {@code AddTags} and {@code RemoveTags} take
+     * ARNs and no Region of their own. Guarded for the unit tests that construct this service
+     * without CDI.
+     */
+    private void indexTags(String arn, Map<String, String> resourceTags) {
+        if (taggingService == null || resourceTags == null || resourceTags.isEmpty()) {
+            return;
+        }
+        taggingService.tagResources(List.of(arn), resourceTags, arnRegion(arn));
+    }
+
+    private void unindexTagKeys(String arn, List<String> tagKeys) {
+        if (taggingService == null || tagKeys == null || tagKeys.isEmpty()) {
+            return;
+        }
+        taggingService.untagResources(List.of(arn), tagKeys, arnRegion(arn));
+    }
+
+    /** Drops a deleted resource's tags, from this service's store and from the index. */
+    private void forgetTags(String arn) {
+        tags.remove(arn);
+        if (taggingService != null) {
+            taggingService.deleteResources(List.of(arn), arnRegion(arn));
+        }
+    }
+
+    /** Every ELBv2 ARN carries its Region, so the default is only a guard against a malformed one. */
+    private String arnRegion(String arn) {
+        return AwsArnUtils.regionOrDefault(arn, config == null ? "us-east-1" : config.defaultRegion());
     }
 
     public Map<String, Map<String, String>> describeTags(List<String> resourceArns) {

@@ -38,6 +38,21 @@ Region filtering follows the ARN region when present. Global ARNs, such as S3
 bucket ARNs, are visible across regions because their ARN region segment is
 empty.
 
+## Resources other services register
+
+`GetResources` reads one index, and a service has to write to it for its resources to appear
+there. These do:
+
+| Service | Resources |
+|---------|-----------|
+| ELBv2 | Load balancers, target groups, listeners and listener rules, from create-time tags, `AddTags` and `RemoveTags`; removed on delete, cascades included |
+| EventBridge | Event buses, rules and archives |
+| Glue | Databases, jobs, crawlers and its other tagged resources |
+| RDS | The resources it tags |
+
+Anything else is visible only after an explicit `TagResources` call against its ARN, which is
+also how an ARN for a resource no emulated service owns gets in.
+
 ## Configuration
 
 | Variable | Default | Description |
