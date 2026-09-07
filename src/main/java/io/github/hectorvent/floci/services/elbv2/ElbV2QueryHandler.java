@@ -123,7 +123,7 @@ public class ElbV2QueryHandler {
         String scheme = p.getFirst("Scheme");
         String type = p.getFirst("Type");
         String ipAddressType = p.getFirst("IpAddressType");
-        List<String> subnets = memberList(p, "Subnets");
+        List<String> subnets = subnetIds(p);
         List<String> securityGroups = memberList(p, "SecurityGroups");
         Map<String, String> tags = parseTags(p);
 
@@ -255,7 +255,7 @@ public class ElbV2QueryHandler {
 
     private Response handleSetSubnets(MultivaluedMap<String, String> p, String region) {
         String arn = p.getFirst("LoadBalancerArn");
-        List<String> subnets = memberList(p, "Subnets");
+        List<String> subnets = subnetIds(p);
         service.setSubnets(region, arn, subnets);
         return voidResponse("SetSubnetsResponse");
     }
@@ -1007,6 +1007,33 @@ public class ElbV2QueryHandler {
     }
 
     // ── Parsing helpers ───────────────────────────────────────────────────────
+
+    /**
+     * The subnets a {@code CreateLoadBalancer} or {@code SetSubnets} request names. AWS takes
+     * them either as {@code Subnets.member.N} or as {@code SubnetMappings.member.N.SubnetId},
+     * and a caller that needs a static address or a specific private address per subnet has to
+     * use the mapping form. The AWS load balancer controller always sends it, and reading only
+     * {@code Subnets} left the load balancer with no subnets, so its VpcId and
+     * AvailabilityZones came back empty.
+     *
+     * <p>The other members of a mapping ({@code AllocationId}, {@code PrivateIPv4Address},
+     * {@code IPv6Address}, {@code SourceNatIpv6Prefix}) are not modelled and are ignored.
+     */
+    private List<String> subnetIds(MultivaluedMap<String, String> p) {
+        List<String> subnets = memberList(p, "Subnets");
+        if (!subnets.isEmpty()) {
+            return subnets;
+        }
+        List<String> mapped = new ArrayList<>();
+        for (int i = 1; ; i++) {
+            String subnetId = p.getFirst("SubnetMappings.member." + i + ".SubnetId");
+            if (subnetId == null) {
+                break;
+            }
+            mapped.add(subnetId);
+        }
+        return mapped;
+    }
 
     private List<String> memberList(MultivaluedMap<String, String> p, String prefix) {
         List<String> result = new ArrayList<>();

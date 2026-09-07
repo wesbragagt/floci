@@ -96,6 +96,7 @@ Floci supports Application Load Balancers (ALB) and Network Load Balancers (NLB)
 - `DescribeSSLPolicies` returns a pre-seeded list of standard AWS SSL policies (`ELBSecurityPolicy-*`).
 - `DescribeAccountLimits` returns standard default limits (e.g., 50 load balancers per region, 100 target groups, etc.).
 - `routing.http.preserve_host_header.enabled` (default `false`) controls whether the original client Host header is forwarded to targets unchanged, or replaced with the target's `host:port`.
+- `CreateLoadBalancer` and `SetSubnets` take subnets either as `Subnets.member.N` or as `SubnetMappings.member.N.SubnetId`. A mapping's other members (`AllocationId`, `PrivateIPv4Address`, `IPv6Address`) are not modelled and are ignored, but the subnet ids are, so `VpcId` and `AvailabilityZones` are resolved either way.
 
 ## ARN Format
 
