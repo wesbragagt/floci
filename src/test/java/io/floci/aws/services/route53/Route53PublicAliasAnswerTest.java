@@ -83,6 +83,70 @@ class Route53PublicAliasAnswerTest {
         verifyNoInteractions(lookup);
     }
 
+    @Test
+    void weightedAliasesUseOnlyTheSelectedTargetsAddressesAndTtl() {
+        ResourceRecordSet blue = weighted(alias(), "blue", 0);
+        ResourceRecordSet green = weighted(alias(), "green", 17);
+        blue.getAliasTarget().setDnsName("blue.example.test.");
+        when(dns.resolveAliasTarget("target.example.test.", "ZOWNED", 1, "192.0.2.20"))
+                .thenReturn(Optional.of(DnsAnswer.records(List.of("192.0.2.21", "192.0.2.22"), 73)));
+
+        DnsAnswer answer = source(List.of(blue, green)).resolveAuthoritative(NAME, 1, "192.0.2.20").orElseThrow();
+        assertEquals(List.of("192.0.2.21", "192.0.2.22"), answer.addresses());
+        assertEquals(73, answer.ttlSeconds());
+        assertNotNull(answer.authority());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"identifier", "missingWeight", "duplicate", "negative", "tooLarge", "healthCheck",
+            "targetHealth", "latency", "multivalue", "ttl", "values"})
+    void malformedOrUnsupportedWeightedGroupsAreRefusedBeforeTargetLookup(String invalid) {
+        ResourceRecordSet blue = weighted(alias(), "blue", 100);
+        ResourceRecordSet green = weighted(alias(), "green", 0);
+        switch (invalid) {
+            case "identifier" -> green.setSetIdentifier(" ");
+            case "missingWeight" -> green.setWeight(null);
+            case "duplicate" -> green.setSetIdentifier("blue");
+            case "negative" -> green.setWeight(-1L);
+            case "tooLarge" -> green.setWeight(256L);
+            case "healthCheck" -> green.setHealthCheckId("health-check");
+            case "targetHealth" -> green.getAliasTarget().setEvaluateTargetHealth(true);
+            case "latency" -> green.setRegion("us-west-2");
+            case "multivalue" -> green.setMultiValueAnswer(true);
+            case "ttl" -> green.setTtl(60L);
+            case "values" -> green.setRecords(List.of(new ResourceRecord("192.0.2.1")));
+            default -> throw new AssertionError(invalid);
+        }
+        assertEquals(5, source(List.of(blue, green)).resolveAuthoritative(NAME, 1, "192.0.2.20")
+                .orElseThrow().responseCode());
+        verifyNoInteractions(dns, lookup);
+    }
+
+    @Test
+    void selectionUsesRelativeWeightsAndFallsBackToEqualWeightsWhenAllAreZero() {
+        ResourceRecordSet blue = weighted(alias(), "blue", 0);
+        ResourceRecordSet green = weighted(alias(), "green", 17);
+        ResourceRecordSet canary = weighted(alias(), "canary", 3);
+        List<ResourceRecordSet> sets = List.of(blue, green, canary);
+
+        assertEquals(green, Route53DnsRecordSource.selectWeighted(sets, bound -> {
+            assertEquals(20, bound);
+            return 0;
+        }));
+        assertEquals(green, Route53DnsRecordSource.selectWeighted(sets, bound -> 16));
+        assertEquals(canary, Route53DnsRecordSource.selectWeighted(sets, bound -> 17));
+        assertEquals(canary, Route53DnsRecordSource.selectWeighted(sets, bound -> bound - 1));
+
+        green.setWeight(0L);
+        canary.setWeight(0L);
+        assertEquals(blue, Route53DnsRecordSource.selectWeighted(sets, bound -> {
+            assertEquals(3, bound);
+            return 0;
+        }));
+        assertEquals(green, Route53DnsRecordSource.selectWeighted(sets, bound -> 1));
+        assertEquals(canary, Route53DnsRecordSource.selectWeighted(sets, bound -> bound - 1));
+    }
+
     private Route53DnsRecordSource source(List<ResourceRecordSet> records) {
         Route53Service zones = mock(Route53Service.class);
         ResourceRecordSet soa = new ResourceRecordSet();
@@ -103,6 +167,12 @@ class Route53PublicAliasAnswerTest {
         target.setDnsName("target.example.test.");
         target.setHostedZoneId("ZOWNED");
         record.setAliasTarget(target);
+        return record;
+    }
+
+    private static ResourceRecordSet weighted(ResourceRecordSet record, String identifier, long weight) {
+        record.setSetIdentifier(identifier);
+        record.setWeight(weight);
         return record;
     }
 }

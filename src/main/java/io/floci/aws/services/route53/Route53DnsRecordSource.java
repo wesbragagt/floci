@@ -24,7 +24,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
+import java.util.function.LongUnaryOperator;
 import java.util.function.ToIntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -161,22 +163,91 @@ public class Route53DnsRecordSource implements DnsRecordSource {
 
     private DnsAnswer buildPublicRecords(String name, int type, List<ResourceRecordSet> sets,
                                         Function<String, DnsRecord> recordFactory, String listenerAddress) {
+        if ((type == 1 || type == 16) && sets.stream().anyMatch(record -> record.getWeight() != null)) {
+            return buildWeightedPublicRecords(name, type, sets, recordFactory, listenerAddress);
+        }
         if (sets.stream().noneMatch(record -> record.getAliasTarget() != null)) {
             return buildRecords(name, sets, recordFactory, Route53DnsRecordSource::publicTtlOf);
         }
-        if (sets.size() != 1 || embeddedDnsServer == null || (type != 1 && type != 28)) {
+        if (sets.size() != 1 || (type != 1 && type != 28)) {
             return DnsAnswer.refused();
         }
         ResourceRecordSet record = sets.getFirst();
-        AliasTarget alias = record.getAliasTarget();
-        if (record.getSetIdentifier() != null || record.getWeight() != null || record.getRegion() != null
-                || record.getFailover() != null || record.getHealthCheckId() != null
-                || Boolean.TRUE.equals(record.getMultiValueAnswer())
-                || record.getTtl() != null
-                || record.getRecords() != null && !record.getRecords().isEmpty()) {
+        if (record.getSetIdentifier() != null || record.getWeight() != null || hasOtherRoutingPolicy(record)
+                || !hasAliasShape(record)) {
             return DnsAnswer.refused();
         }
         // A single simple alias still answers when unhealthy, since there is no alternative record.
+        return resolvePublicAlias(record.getAliasTarget(), type, listenerAddress);
+    }
+
+    private DnsAnswer buildWeightedPublicRecords(String name, int type, List<ResourceRecordSet> sets,
+                                                Function<String, DnsRecord> recordFactory, String listenerAddress) {
+        Set<String> identifiers = new HashSet<>();
+        for (ResourceRecordSet record : sets) {
+            Long weight = record.getWeight();
+            String identifier = record.getSetIdentifier();
+            if (weight == null || weight < 0 || weight > 255 || identifier == null || identifier.isBlank()
+                    || !identifiers.add(identifier) || hasOtherRoutingPolicy(record)) {
+                return DnsAnswer.refused();
+            }
+            AliasTarget alias = record.getAliasTarget();
+            if (alias != null && (type != 1 || alias.isEvaluateTargetHealth() || !hasAliasShape(record))) {
+                return DnsAnswer.refused();
+            }
+        }
+
+        ResourceRecordSet selected = selectWeighted(sets, ThreadLocalRandom.current()::nextLong);
+        DnsAnswer answer = DnsAnswer.noData();
+        try {
+            for (ResourceRecordSet record : sets) {
+                if (record.getAliasTarget() != null) {
+                    continue;
+                }
+                if (record.getRecords() == null || record.getRecords().size() != 1) {
+                    return DnsAnswer.refused();
+                }
+                DnsRecord value = encodeRecord(record.getRecords().getFirst(), recordFactory);
+                int ttl = publicTtlOf(record);
+                if (record == selected) {
+                    answer = DnsAnswer.typedRecords(List.of(value), ttl);
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            LOG.debugv("Cannot encode weighted public DNS records for {0}: {1}", name, e.getMessage());
+            return DnsAnswer.refused();
+        }
+        return selected.getAliasTarget() == null ? answer
+                : resolvePublicAlias(selected.getAliasTarget(), type, listenerAddress);
+    }
+
+    static ResourceRecordSet selectWeighted(List<ResourceRecordSet> sets, LongUnaryOperator nextLong) {
+        long total = sets.stream().mapToLong(ResourceRecordSet::getWeight).sum();
+        if (total == 0) {
+            return sets.get((int) nextLong.applyAsLong(sets.size()));
+        }
+        long draw = nextLong.applyAsLong(total);
+        int index = 0;
+        while (draw >= sets.get(index).getWeight()) {
+            draw -= sets.get(index).getWeight();
+            index++;
+        }
+        return sets.get(index);
+    }
+
+    private static boolean hasOtherRoutingPolicy(ResourceRecordSet record) {
+        return record.getRegion() != null || record.getFailover() != null || record.getHealthCheckId() != null
+                || Boolean.TRUE.equals(record.getMultiValueAnswer());
+    }
+
+    private static boolean hasAliasShape(ResourceRecordSet record) {
+        return record.getTtl() == null && (record.getRecords() == null || record.getRecords().isEmpty());
+    }
+
+    private DnsAnswer resolvePublicAlias(AliasTarget alias, int type, String listenerAddress) {
+        if (embeddedDnsServer == null) {
+            return DnsAnswer.refused();
+        }
         DnsAnswer target = embeddedDnsServer.resolveAliasTarget(
                 alias.getDnsName(), alias.getHostedZoneId(), type, listenerAddress).orElseGet(DnsAnswer::refused);
         if (target.responseCode() != 0 || target.records().stream().anyMatch(value -> value.type() != type)) {
@@ -228,12 +299,7 @@ public class Route53DnsRecordSource implements DnsRecordSource {
                     return DnsAnswer.refused();
                 }
                 for (ResourceRecord value : set.getRecords()) {
-                    if (value == null || value.getValue() == null) {
-                        return DnsAnswer.refused();
-                    }
-                    DnsRecord record = recordFactory.apply(value.getValue());
-                    record.data();
-                    records.add(record);
+                    records.add(encodeRecord(value, recordFactory));
                 }
                 ttl = Math.min(ttl, ttlReader.applyAsInt(set));
             }
@@ -242,6 +308,15 @@ public class Route53DnsRecordSource implements DnsRecordSource {
             return DnsAnswer.refused();
         }
         return records.isEmpty() ? DnsAnswer.noData() : DnsAnswer.typedRecords(records, ttl);
+    }
+
+    private static DnsRecord encodeRecord(ResourceRecord value, Function<String, DnsRecord> factory) {
+        if (value == null || value.getValue() == null) {
+            throw new IllegalArgumentException("Missing DNS record value");
+        }
+        DnsRecord record = factory.apply(value.getValue());
+        record.data();
+        return record;
     }
 
     @Override

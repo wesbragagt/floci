@@ -28,6 +28,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.route53.Route53Client;
+import software.amazon.awssdk.services.route53.model.Change;
+import software.amazon.awssdk.services.route53.model.ChangeAction;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -378,13 +380,56 @@ class Route53DnsPacketIntegrationTest {
     }
 
     @Test
+    void weightedAddressesFollowAtomicCutoverAndRollback() throws Exception {
+        String zone = uniqueName() + ".example";
+        String name = "app." + zone;
+        String id = createZone(zone);
+        byte[] request = DnsTestQuery.query(name, 1, 0x1234);
+        try (Route53Client client = AwsTestClients.create(Route53Client.builder(), "test", Region.US_EAST_1)) {
+            for (boolean cutover : List.of(false, true, false)) {
+                Change blue = weightedAddressChange(name, "blue", "192.0.2.1", cutover ? 0 : 100);
+                Change green = weightedAddressChange(name, "green", "192.0.2.2", cutover ? 100 : 0);
+                client.changeResourceRecordSets(r -> r.hostedZoneId(id).changeBatch(b -> b.changes(blue, green)));
+
+                byte[] response = query(request);
+                assertHeader(response, 0, true, 1, 0);
+                assertEquals(42, ByteBuffer.wrap(response).getInt(request.length + 6));
+                DnsTestQuery.assertAddress(response, cutover ? "192.0.2.2" : "192.0.2.1", name);
+            }
+        }
+    }
+
+    private static Change weightedAddressChange(String name, String identifier, String address, long weight) {
+        return Change.builder().action(ChangeAction.UPSERT)
+                .resourceRecordSet(r -> r.name(name).type("A").setIdentifier(identifier)
+                        .weight(weight).ttl(42L).resourceRecords(value -> value.value(address)))
+                .build();
+    }
+
+    @Test
+    void weightedOwnershipTxtRecordsSelectOneOwnersValue() throws Exception {
+        String zone = uniqueName() + ".example";
+        String id = createZone(zone);
+        String name = "ownership." + zone;
+        change(id, "CREATE", weighted(record(name, "TXT", 60, "\"blue\""), "blue", 0));
+        change(id, "CREATE", weighted(record(name, "TXT", 60, "\"green\""), "green", 100));
+
+        byte[] request = DnsTestQuery.query(name, 16, 0x1234);
+        byte[] response = query(request);
+        assertHeader(response, 0, true, 1, 0);
+        assertArrayEquals(new DnsRecord.Txt("\"green\"").data(),
+                Arrays.copyOfRange(response, request.length + 12, response.length));
+    }
+
+    @Test
     void unsupportedTypesRoutingAndDelegationDoNotBecomeAuthoritativeNoData() throws Exception {
         String name = uniqueName() + ".example";
         String id = createZone(name);
-        ResourceRecordSet weighted = record("weighted." + name, "TXT", 60, "\"one\"");
-        weighted.setSetIdentifier("one");
-        weighted.setWeight(1L);
-        change(id, "CREATE", weighted);
+        ResourceRecordSet failover = record("failover." + name, "TXT", 60, "\"one\"");
+        failover.setSetIdentifier("one");
+        failover.setFailover("PRIMARY");
+        change(id, "CREATE", failover);
+        change(id, "CREATE", weighted(record("weighted." + name, "AAAA", 60, "2001:db8::1"), "one", 1));
         change(id, "CREATE", record("alias." + name, "CNAME", 60, "target.example."));
         change(id, "CREATE", record("delegated." + name, "NS", 60, "other.example."));
         for (int type : List.of(15, 5)) {
@@ -394,7 +439,8 @@ class Route53DnsPacketIntegrationTest {
         createZone(emptyZone);
         byte[] address = query(DnsTestQuery.query(emptyZone, 1, 0x1234));
         assertNegative(address, emptyZone, 0, 900);
-        for (String label : List.of("weighted", "alias", "leaf.delegated")) {
+        assertHeader(query(DnsTestQuery.query("weighted." + name, 28, 0x1234)), 5, false, 0, 0);
+        for (String label : List.of("failover", "alias", "leaf.delegated")) {
             assertHeader(query(DnsTestQuery.query(label + "." + name, 16, 0x1234)), 5, false, 0, 0);
         }
     }
@@ -653,6 +699,12 @@ class Route53DnsPacketIntegrationTest {
         record.setType(type);
         record.setTtl(ttl);
         record.setRecords(Arrays.stream(values).map(ResourceRecord::new).toList());
+        return record;
+    }
+
+    private static ResourceRecordSet weighted(ResourceRecordSet record, String identifier, long weight) {
+        record.setSetIdentifier(identifier);
+        record.setWeight(weight);
         return record;
     }
 
